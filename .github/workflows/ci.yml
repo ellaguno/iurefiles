@@ -2,8 +2,11 @@ name: CI
 
 on:
   push:
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
+  # release.yml publica lo que sale de aquí.
+  workflow_call:
 
 permissions:
   contents: read
@@ -43,13 +46,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Compilar
         run: cargo build --release --locked -p iurefiles
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb@3.8.0,cargo-generate-rpm@0.21.1
       - name: Empaquetar
         run: |
-          mkdir iurefiles-linux
-          cp target/release/iurefiles apps/iurefiles/assets/iurefiles-256.png packaging/linux/* LICENSE NOTICE iurefiles-linux/
-          tar czf iurefiles-linux-x86_64.tar.gz iurefiles-linux
+          sudo apt-get update && sudo apt-get install -y squashfs-tools
+          packaging/linux/empaquetar.sh dist
+      - name: El AppImage y el .deb arrancan
+        run: |
+          APPIMAGE_EXTRACT_AND_RUN=1 dist/*.AppImage --version
+          sudo apt-get install -y ./dist/*.deb
+          iurefiles --version
       - uses: actions/upload-artifact@v4
         with:
-          name: iurefiles-linux-x86_64
-          path: iurefiles-linux-x86_64.tar.gz
+          name: iurefiles-linux-x64
+          path: dist/*
           retention-days: 30
