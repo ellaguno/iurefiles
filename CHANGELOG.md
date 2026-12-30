@@ -2,6 +2,12 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
+## Sin publicar
+
+- **Ordena tus archivos:** carpeta nueva, renombrar, copiar, mover y enviar a la papelera, solo cuando lo pides.
+  Nada se borra ni se sobrescribe sin preguntar, y todo se deshace con Ctrl+Z.
+- **Elegir varios**, y copiar y pegar con otras aplicaciones.
+
 ## 0.1.0
 
 Primera versión de IureFiles: encuentra archivos por nombre y contenido, sin moverlos ni modificarlos.
