@@ -251,6 +251,17 @@ fn papelera() {
     let r = t.undo();
     assert!(r.failed.is_empty(), "{r:?}");
     assert_eq!(t.tree(), start);
+
+    // Dos veces el mismo nombre: cada quien vuelve con lo suyo.
+    t.run(Op::Trash { paths: vec![t.p("y.txt")] });
+    t.write("y.txt", "segundo");
+    t.run(Op::Trash { paths: vec![t.p("y.txt")] });
+    t.undo();
+    assert_eq!(t.tree()["y.txt"], "segundo");
+    fs::remove_file(t.p("y.txt")).unwrap();
+    let r = t.undo();
+    assert!(r.failed.is_empty(), "{r:?}");
+    assert_eq!(t.tree(), start);
 }
 
 #[test]

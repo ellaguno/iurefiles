@@ -9,7 +9,7 @@ use trash::os_limited::{list, restore_all};
 
 use crate::Ctl;
 use crate::error::{Error, Result};
-use crate::files::exists;
+use crate::files::{exists, real};
 
 #[derive(Debug)]
 pub struct Trash;
@@ -36,13 +36,18 @@ impl Trash {
     }
 
     pub fn put(&self, path: &Path, _: &Ctl) -> Result<Trashed> {
-        let original = std::path::absolute(path)?;
+        // Completa: la papelera no la guarda con nombres abreviados (`ANALUC~1`).
+        let original = real(path)?;
         fs::symlink_metadata(&original)?;
-        trash::delete(&original).map_err(|e| no_trash(&e))?;
-        // Con el mismo nombre puede haber otros; el recién llegado es el último.
         let want = plain(&original);
-        let mine = |i: &TrashItem| plain(&i.original_path()) == want;
-        let item = list().ok().and_then(|v| v.into_iter().filter(mine).max_by_key(|i| i.time_deleted));
+        let same = || {
+            let all = list().unwrap_or_default().into_iter();
+            all.filter(|i| plain(&i.original_path()) == want).collect::<Vec<_>>()
+        };
+        // Con el mismo nombre puede haber otros: el nuestro es el que no estaba.
+        let before: Vec<_> = same().into_iter().map(|i| i.id).collect();
+        trash::delete(&original).map_err(|e| no_trash(&e))?;
+        let item = same().into_iter().find(|i| !before.contains(&i.id));
         Ok(Trashed { item, original })
     }
 
