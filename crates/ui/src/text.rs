@@ -24,6 +24,24 @@ pub fn kind_label(k: Kind) -> &'static str {
     }
 }
 
+/// El tipo de un archivo, en singular.
+pub fn file_label(r: &FileRecord) -> String {
+    let label = match r.kind {
+        Kind::Documento => pick("Document", "Documento"),
+        Kind::Hoja => pick("Spreadsheet", "Hoja de cálculo"),
+        Kind::Presentacion => pick("Presentation", "Presentación"),
+        Kind::Imagen => pick("Image", "Imagen"),
+        Kind::Codigo => pick("Code", "Código"),
+        Kind::Comprimido => pick("Archive", "Comprimido"),
+        Kind::Otro => {
+            let file = pick("File", "Archivo");
+            return if r.ext.is_empty() { file.into() } else { format!("{file} {}", r.ext.to_uppercase()) };
+        }
+        k => kind_label(k),
+    };
+    label.into()
+}
+
 /// Separador de miles.
 pub fn count(n: u64) -> String {
     let s = n.to_string();

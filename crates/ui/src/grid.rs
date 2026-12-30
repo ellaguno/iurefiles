@@ -18,7 +18,14 @@ pub struct Action {
     pub menu: Option<Response>,
 }
 
-pub fn show(ui: &mut Ui, rows: &[Row], list: &mut ListState, thumbs: &mut Thumbs, previews: &Previews) -> Action {
+pub fn show(
+    ui: &mut Ui,
+    rows: &[Row],
+    list: &mut ListState,
+    thumbs: &mut Thumbs,
+    apps: &mut crate::apps::Apps,
+    previews: &Previews,
+) -> Action {
     let c = theme::colors(ui);
     let mut act = Action::default();
     let cols = (((ui.available_width() - GAP) / (SIDE + GAP)).floor() as usize).max(1);
@@ -91,7 +98,9 @@ pub fn show(ui: &mut Ui, rows: &[Row], list: &mut ListState, thumbs: &mut Thumbs
                 }
                 None => {
                     let icon = Rect::from_center_size(pic.center(), vec2(44.0, 44.0));
-                    kinds::paint(&p, icon, r.rec.kind, c.text_muted, c.text_muted);
+                    if !kinds::app_icon(&p, icon, r, apps) {
+                        kinds::paint_row(&p, icon, r, c.text_muted, if r.dir { c.accent } else { c.text_muted });
+                    }
                     if !r.rec.ext.is_empty() {
                         let at = icon.center_bottom() + vec2(0.0, 6.0);
                         p.text(
@@ -104,7 +113,7 @@ pub fn show(ui: &mut Ui, rows: &[Row], list: &mut ListState, thumbs: &mut Thumbs
                     }
                 }
             }
-            let name = r.path.rsplit(['/', '\\']).next().unwrap_or(&r.path);
+            let name = r.name();
             let mut job = egui::text::LayoutJob::simple(name.into(), theme::small_font(ui.ctx()), c.text, SIDE - 8.0);
             job.wrap.max_rows = 2;
             job.wrap.break_anywhere = true;

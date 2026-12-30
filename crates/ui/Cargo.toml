@@ -13,21 +13,27 @@ workspace = true
 
 [dependencies]
 iurefiles-engine = { workspace = true }
+iurefiles-extract = { workspace = true }
+iurefiles-media = { workspace = true }
 iurefiles-model = { workspace = true }
 iurefiles-scan = { workspace = true }
 iurefiles-store = { workspace = true }
 chrono = { workspace = true }
 directories = { workspace = true }
 egui = { workspace = true }
+image = { workspace = true }
 iurefficient-ui = { workspace = true }
 rfd = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-registry = { workspace = true }
+
 [target.'cfg(target_os = "linux")'.dependencies]
+resvg = { workspace = true }
 zbus = { workspace = true }
 
 [dev-dependencies]
 egui_kittest = { workspace = true }
-iurefiles-extract = { workspace = true }
 tempfile = { workspace = true }

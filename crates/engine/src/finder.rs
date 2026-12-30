@@ -30,11 +30,18 @@ pub enum Ask {
     },
 }
 
-/// Un archivo encontrado.
+/// Un archivo o carpeta de la lista.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub path: String,
     pub rec: FileRecord,
+    pub dir: bool,
+}
+
+impl Row {
+    pub fn name(&self) -> &str {
+        self.path.rsplit(['/', '\\']).next().unwrap_or(&self.path)
+    }
 }
 
 #[derive(Debug)]
@@ -159,7 +166,7 @@ fn find(store: &Store, search: Search) -> Answer {
         Ok((total, rows)) => Answer::Found {
             search,
             total,
-            rows: rows.into_iter().map(|(path, rec)| Row { path, rec }).collect(),
+            rows: rows.into_iter().map(|(path, rec)| Row { path, rec, dir: false }).collect(),
             took: start.elapsed(),
         },
         Err(e) => Answer::Failed { search, error: e.to_string() },

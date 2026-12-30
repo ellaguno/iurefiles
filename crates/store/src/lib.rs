@@ -354,6 +354,16 @@ impl Store {
         }
     }
 
+    /// Los archivos que están directamente en `dir`; `dirs` son las carpetas que hay dentro.
+    pub fn children(&self, dir: &str, dirs: &[&str], limit: usize) -> Result<Vec<(String, FileRecord)>> {
+        let mut all: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, query::exact(self.f.under, dir))];
+        all.extend(dirs.iter().map(|d| (Occur::MustNot, query::exact(self.f.under, d))));
+        let searcher = self.reader.searcher();
+        let docs = searcher.search(&BooleanQuery::new(all), &TopDocs::with_limit(limit.max(1)).order_by_score())?;
+        let ids = self.ids(&searcher, 0, docs.into_iter().map(|(_, d)| d).collect())?;
+        self.records(&ids.ids)
+    }
+
     fn ids(&self, searcher: &Searcher, total: usize, docs: Vec<DocAddress>) -> Result<Results> {
         let mut cols = HashMap::new();
         let mut ids = Vec::with_capacity(docs.len());

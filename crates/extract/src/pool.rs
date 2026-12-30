@@ -16,6 +16,7 @@ use iurefiles_model::Status;
 use serde::de::DeserializeOwned;
 
 use crate::picture::{Picture, PictureRequest};
+use crate::view::View;
 use crate::worker::Request;
 use crate::{Extracted, MAX_TEXT};
 
@@ -96,7 +97,7 @@ fn read_one(
     timeout: Duration,
     halt: &dyn Fn() -> bool,
 ) -> Option<Extracted> {
-    let req = Request { path: job.path.clone(), ext: job.ext.clone(), picture: None };
+    let req = Request { path: job.path.clone(), ext: job.ext.clone(), picture: None, view: false };
     let fail = |s, e: String| Some(Extracted::failed(s, e));
     match ask(cmd, slot, &req, timeout, halt) {
         Ok(r) => Some(r),
@@ -120,6 +121,16 @@ impl Pictures {
         Self { cmd, timeout, proc: None }
     }
 
+    /// El texto de un archivo; `Ok(None)` si `halt` pidió parar.
+    pub fn text(&mut self, path: &Path, ext: &str, halt: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+        let job = Job { id: 0, path: path.to_path_buf(), ext: ext.to_string() };
+        match read_one(&self.cmd, &mut self.proc, &job, self.timeout, halt) {
+            Some(r) if r.status == Status::Leido => Ok(Some(r.text)),
+            Some(r) => Err(r.error.unwrap_or_default()),
+            None => Ok(None),
+        }
+    }
+
     /// `Ok(None)` si `halt` pidió parar antes de tenerla.
     pub fn get(
         &mut self,
@@ -128,8 +139,18 @@ impl Pictures {
         r: PictureRequest,
         halt: &dyn Fn() -> bool,
     ) -> Result<Option<Picture>, String> {
-        let req = Request { path: path.to_path_buf(), ext: ext.to_string(), picture: Some(r) };
-        match ask::<Result<Picture, String>>(&self.cmd, &mut self.proc, &req, self.timeout, halt) {
+        let req = Request { path: path.to_path_buf(), ext: ext.to_string(), picture: Some(r), view: false };
+        self.request(&req, halt)
+    }
+
+    /// El archivo listo para mirarse; `Ok(None)` si `halt` pidió parar.
+    pub fn view(&mut self, path: &Path, ext: &str, halt: &dyn Fn() -> bool) -> Result<Option<View>, String> {
+        let req = Request { path: path.to_path_buf(), ext: ext.to_string(), picture: None, view: true };
+        self.request(&req, halt)
+    }
+
+    fn request<T: DeserializeOwned>(&mut self, req: &Request, halt: &dyn Fn() -> bool) -> Result<Option<T>, String> {
+        match ask::<Result<T, String>>(&self.cmd, &mut self.proc, req, self.timeout, halt) {
             Ok(r) => r.map(Some),
             Err(Fail::Stopped) => Ok(None),
             Err(Fail::Start(e)) => Err(format!("no arrancó el lector: {e}")),

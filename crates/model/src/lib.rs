@@ -29,7 +29,13 @@ impl Kind {
             "txt" | "md" | "markdown" | "text" | "log" | "html" | "htm" | "xhtml" | "srt" | "vtt" | "tex" | "rst"
             | "org" => Kind::Texto,
             "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "c" | "h" | "cpp" | "java" | "go" | "rb" | "php" | "sh"
-            | "sql" | "css" | "json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "conf" => Kind::Codigo,
+            | "sql" | "css" | "json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "conf" | "cfg" | "cnf"
+            | "properties" | "service" | "desktop" | "bat" | "cmd" | "ps1" | "bash" | "zsh" | "fish" | "hpp" | "cc"
+            | "cxx" | "hh" | "cs" | "kt" | "kts" | "swift" | "dart" | "lua" | "pl" | "pm" | "r" | "scala"
+            | "groovy" | "gradle" | "ex" | "exs" | "erl" | "hs" | "clj" | "vue" | "svelte" | "scss" | "sass"
+            | "less" | "mjs" | "cjs" | "jsonc" | "json5" | "jsonl" | "ndjson" | "graphql" | "proto" | "cmake"
+            | "mk" | "nix" | "tf" | "hcl" | "awk" | "vb" | "vbs" | "asm" | "diff" | "patch" | "plist" | "xsd"
+            | "xsl" | "geojson" => Kind::Codigo,
             "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif" | "avif" | "svg"
             | "psd" | "ai" | "dng" | "cr2" | "cr3" | "nef" | "arw" => Kind::Imagen,
             "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" => Kind::Audio,

@@ -6,4 +6,13 @@ https://github.com/storytold), bajo MIT o Apache-2.0, y con sus versiones modifi
 
 Las fotos HEIC se leen con craft-heif, de los mismos autores y con las mismas licencias.
 
+El audio y el video se decodifican con craft-media, craft-video y craft-audio, también suyos y con las mismas
+licencias. craft-audio usa Symphonia (https://github.com/pdeljanov/Symphonia), bajo MPL-2.0, sin modificar.
+
+El código se colorea con syntect y las gramáticas que reúnen two-face y bat (MIT o Apache-2.0); cada gramática
+conserva la licencia de sus autores: https://codeberg.org/CosmicHarper/two-face.
+
+La salida de sonido (crates/media) y la barra de título vienen de IureDesk
+(https://github.com/ellaguno/iuredesk) y iurefficient-ui.
+
 El cifrado del índice (crates/crypt) viene de IureDesk (https://github.com/ellaguno/iuredesk).

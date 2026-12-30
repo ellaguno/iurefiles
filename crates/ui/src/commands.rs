@@ -10,6 +10,12 @@ pub enum Cmd {
     Reveal,
     CopyPath,
     OnlyThisFolder,
+    GoToFolder,
+    IndexHere,
+    Back,
+    Forward,
+    Up,
+    ToggleHidden,
     AddFolder,
     Rescan,
     TogglePause,
@@ -21,11 +27,17 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 12] = [
+    pub const ALL: [Cmd; 18] = [
         Cmd::Open,
         Cmd::Reveal,
         Cmd::CopyPath,
         Cmd::OnlyThisFolder,
+        Cmd::GoToFolder,
+        Cmd::IndexHere,
+        Cmd::Back,
+        Cmd::Forward,
+        Cmd::Up,
+        Cmd::ToggleHidden,
         Cmd::AddFolder,
         Cmd::Rescan,
         Cmd::TogglePause,
@@ -42,6 +54,12 @@ impl Cmd {
             Cmd::Reveal => "file.reveal",
             Cmd::CopyPath => "file.copy_path",
             Cmd::OnlyThisFolder => "search.this_folder",
+            Cmd::GoToFolder => "file.go_to_folder",
+            Cmd::IndexHere => "folder.index_here",
+            Cmd::Back => "go.back",
+            Cmd::Forward => "go.forward",
+            Cmd::Up => "go.up",
+            Cmd::ToggleHidden => "view.hidden",
             Cmd::AddFolder => "folder.add",
             Cmd::Rescan => "index.rescan",
             Cmd::TogglePause => "index.pause",
@@ -56,9 +74,15 @@ impl Cmd {
     pub fn label(self) -> &'static str {
         match self {
             Cmd::Open => pick("Open", "Abrir"),
-            Cmd::Reveal => pick("Show in folder", "Mostrar en la carpeta"),
+            Cmd::Reveal => pick("Show in the file manager", "Mostrar en el administrador de archivos"),
             Cmd::CopyPath => pick("Copy path", "Copiar ruta"),
             Cmd::OnlyThisFolder => pick("Search only in its folder", "Buscar solo en su carpeta"),
+            Cmd::GoToFolder => pick("Go to its folder", "Ir a su carpeta"),
+            Cmd::IndexHere => pick("Add this folder to the index", "Agregar esta carpeta al índice"),
+            Cmd::Back => pick("Back", "Atrás"),
+            Cmd::Forward => pick("Forward", "Adelante"),
+            Cmd::Up => pick("Up one folder", "Subir una carpeta"),
+            Cmd::ToggleHidden => pick("Show or hide hidden files", "Mostrar u ocultar los archivos ocultos"),
             Cmd::AddFolder => pick("Add folder…", "Agregar carpeta…"),
             Cmd::Rescan => pick("Check folders now", "Repasar las carpetas ahora"),
             Cmd::TogglePause => pick("Pause or resume reading", "Pausar o continuar la lectura"),
@@ -73,7 +97,13 @@ impl Cmd {
     pub fn icon(self) -> Icon {
         match self {
             Cmd::Open => Icon::Open,
-            Cmd::Reveal | Cmd::OnlyThisFolder => Icon::Folder,
+            Cmd::Reveal | Cmd::GoToFolder => Icon::Folder,
+            Cmd::OnlyThisFolder => Icon::Search,
+            Cmd::IndexHere => Icon::Plus,
+            Cmd::Back => Icon::ChevronLeft,
+            Cmd::Forward => Icon::ChevronRight,
+            Cmd::Up => Icon::ChevronUp,
+            Cmd::ToggleHidden => Icon::Eye,
             Cmd::CopyPath => Icon::Hyperlink,
             Cmd::AddFolder => Icon::Plus,
             Cmd::Rescan => Icon::Sync,
@@ -91,6 +121,10 @@ impl Cmd {
         Some(match self {
             Cmd::Reveal => KeyboardShortcut::new(ctrl, Key::Enter),
             Cmd::CopyPath => KeyboardShortcut::new(ctrl, Key::L),
+            Cmd::Back => KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft),
+            Cmd::Forward => KeyboardShortcut::new(Modifiers::ALT, Key::ArrowRight),
+            Cmd::Up => KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp),
+            Cmd::ToggleHidden => KeyboardShortcut::new(ctrl, Key::H),
             Cmd::AddFolder => KeyboardShortcut::new(ctrl, Key::O),
             Cmd::Rescan => KeyboardShortcut::new(Modifiers::NONE, Key::F5),
             Cmd::ViewList => KeyboardShortcut::new(ctrl, Key::Num1),
@@ -101,9 +135,17 @@ impl Cmd {
         })
     }
 
+    /// El nombre con su atajo.
+    pub fn tip(self, ctx: &egui::Context) -> String {
+        match self.shortcut() {
+            Some(s) => format!("{} ({})", self.label(), ctx.format_shortcut(&s)),
+            None => self.label().to_string(),
+        }
+    }
+
     /// ¿Necesita un archivo elegido?
     pub fn needs_file(self) -> bool {
-        matches!(self, Cmd::Open | Cmd::Reveal | Cmd::CopyPath | Cmd::OnlyThisFolder)
+        matches!(self, Cmd::Open | Cmd::Reveal | Cmd::CopyPath | Cmd::OnlyThisFolder | Cmd::GoToFolder)
     }
 
     pub fn from_id(id: &str) -> Option<Cmd> {

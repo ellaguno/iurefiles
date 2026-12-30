@@ -15,6 +15,7 @@ workspace = true
 iurefiles-crypt = { workspace = true }
 iurefiles-engine = { workspace = true }
 iurefiles-extract = { workspace = true }
+iurefiles-media = { workspace = true }
 iurefiles-store = { workspace = true }
 iurefiles-ui = { workspace = true }
 directories = { workspace = true }
@@ -33,6 +34,9 @@ keyring = { workspace = true, features = ["windows-native"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { workspace = true, features = ["apple-native"] }
 
+[dev-dependencies]
+tempfile = { workspace = true }
+
 # Paquetes de Linux: los arma packaging/linux/empaquetar.sh. La ventana abre OpenGL, Wayland o X11 y
 # xkbcommon en tiempo de ejecución, así que no aparecen entre las bibliotecas enlazadas.
 [package.metadata.deb]
@@ -40,7 +44,7 @@ maintainer = "Iurefficient <https://iurefficient.com>"
 section = "utils"
 priority = "optional"
 depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1, xdg-utils"
-recommends = "gnome-keyring | kwalletmanager, xdg-desktop-portal"
+recommends = "gnome-keyring | kwalletmanager, xdg-desktop-portal, pipewire-bin | pulseaudio-utils | alsa-utils"
 extended-description = """\
 Busca en tus carpetas por nombre, tipo, fecha o contenido, sin mover ni modificar \
 los archivos. Todo ocurre en el equipo y el índice se guarda cifrado."""

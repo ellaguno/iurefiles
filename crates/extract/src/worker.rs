@@ -8,7 +8,8 @@ use iurefiles_model::Status;
 use serde::{Deserialize, Serialize};
 
 use crate::picture::{Picture, PictureRequest, picture};
-use crate::{Extracted, Extractor, PdfEngine};
+use crate::view::{View, view};
+use crate::{ExtractError, Extracted, Extractor, PdfEngine};
 
 /// Memoria máxima del proceso. Un archivo que pida más lo tumba a él, no al índice.
 #[cfg(target_os = "linux")]
@@ -23,12 +24,15 @@ pub(crate) struct Request {
     /// Si viene, se pide una imagen en lugar del texto.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<PictureRequest>,
+    /// Se pide el archivo listo para mirarse, no su texto para el índice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub view: bool,
 }
 
 /// Atiende peticiones hasta que se cierre la entrada.
 pub fn serve(engine: PdfEngine) -> io::Result<()> {
     // Antes de crear hilos: los límites se heredan.
-    limit(engine == PdfEngine::Interno);
+    limit(true, engine == PdfEngine::Interno);
     let t = std::thread::Builder::new().stack_size(STACK).spawn(move || run(engine))?;
     t.join().unwrap_or_else(|_| Err(io::Error::other("el lector se detuvo")))
 }
@@ -46,6 +50,16 @@ fn run(engine: PdfEngine) -> io::Result<()> {
                         .unwrap_or_else(|_| Err("el lector falló con este archivo".into()));
                 serde_json::to_writer(&mut stdout, &r)?;
             }
+            None if req.view => {
+                let r: Result<View, String> = catch_unwind(AssertUnwindSafe(|| {
+                    view(&req.path, &req.ext).map_err(|e| match e {
+                        ExtractError::Protected => String::new(),
+                        ExtractError::Other(e) => e,
+                    })
+                }))
+                .unwrap_or_else(|_| Err("el lector falló con este archivo".into()));
+                serde_json::to_writer(&mut stdout, &r)?;
+            }
             None => {
                 let r = catch_unwind(AssertUnwindSafe(|| extractor.extract(&req.path, &req.ext)))
                     .unwrap_or_else(|_| Extracted::failed(Status::Error, "el lector falló con este archivo"));
@@ -58,15 +72,24 @@ fn run(engine: PdfEngine) -> io::Result<()> {
     Ok(())
 }
 
-/// Memoria acotada, prioridad baja y, en modo `sealed`, sin poder escribir archivos ni conectarse.
+/// Atiende al reproductor, con los mismos límites salvo la prioridad: ahí el tiempo sí importa.
+pub fn serve_media() -> io::Result<()> {
+    limit(false, true);
+    let t = std::thread::Builder::new().stack_size(STACK).spawn(iurefiles_media::worker::serve)?;
+    t.join().unwrap_or_else(|_| Err(io::Error::other("el reproductor se detuvo")))
+}
+
+/// Memoria acotada, prioridad baja (`calm`) y, en modo `sealed`, sin poder escribir archivos ni conectarse.
 /// Lo que el sistema no admita se omite: son defensas adicionales.
 #[cfg(target_os = "linux")]
-fn limit(sealed: bool) {
+fn limit(calm: bool, sealed: bool) {
     use rustix::process::{Resource, Rlimit, Signal, nice, set_parent_process_death_signal, setrlimit};
     let _ = setrlimit(Resource::As, Rlimit { current: Some(MAX_MEMORY), maximum: Some(MAX_MEMORY) });
     // Un volcado de memoria dejaría en disco el texto del archivo.
     let _ = setrlimit(Resource::Core, Rlimit { current: Some(0), maximum: Some(0) });
-    let _ = nice(15);
+    if calm {
+        let _ = nice(15);
+    }
     // Si quien indexa muere mientras este proceso está atorado, no queda huérfano.
     let _ = set_parent_process_death_signal(Some(Signal::KILL));
     if sealed {
@@ -87,7 +110,7 @@ fn seal() -> Result<(), landlock::RulesetError> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn limit(_: bool) {}
+fn limit(_: bool, _: bool) {}
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

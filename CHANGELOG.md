@@ -8,8 +8,10 @@ Primera versión de IureFiles: encuentra archivos por nombre y contenido, sin mo
 Es temprana y solo para Linux x64.
 
 - **Búsqueda** con operadores (`tipo:`, `carpeta:`, `antes:`…), frases y exclusiones, sin importar acentos.
-- **Vista previa** de PDF, imágenes, HEIC y texto, con lo buscado resaltado.
+- **Navegación** por carpetas, discos y unidades de IureDav, estén o no en el índice.
+- **Vista previa** de PDF, imágenes, HEIC, código, Markdown y texto, con lo buscado resaltado.
+- **Audio y video** dentro de la ventana.
 - **Siempre al día:** vigila tus carpetas y refleja los cambios en segundos. Se pausa a mano o con batería.
 - **Privada:** nada sale del equipo. El índice va cifrado, con su llave en el llavero del sistema.
 
-Necesita un llavero (GNOME Keyring o KWallet). Todavía no lee el texto de documentos escaneados.
+Necesita un llavero (GNOME Keyring o KWallet) y, para el sonido, PipeWire, PulseAudio o ALSA. Todavía no lee el texto de documentos escaneados.

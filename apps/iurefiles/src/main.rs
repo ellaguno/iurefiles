@@ -7,11 +7,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use iurefficient_ui::window::WindowChrome;
 use iurefficient_ui::{lang, pick};
 use iurefiles_engine::Wake;
 use iurefiles_engine::passes::ReadOptions;
 use iurefiles_extract::PdfEngine;
 use iurefiles_extract::pool::WorkerCommand;
+use iurefiles_media::Launch;
 use iurefiles_store::{Store, StoreError, StoreKey};
 use iurefiles_ui::{Blocked, Core, FilesApp, Host};
 
@@ -32,8 +34,9 @@ impl Host for Computer {
         };
         let store = Store::create(&self.dir, Some(&key)).map_err(blocked)?;
         let program = std::env::current_exe().map_err(other)?;
-        let read = ReadOptions::new(WorkerCommand { program, args: vec!["lector".into()] });
-        Core::start(store, &self.dir, read, wake).map_err(other)
+        let read = ReadOptions::new(WorkerCommand { program: program.clone(), args: vec!["lector".into()] });
+        let media = Launch { program, args: vec!["reproductor".into()] };
+        Core::start(store, &self.dir, read, media, wake).map_err(other)
     }
 
     fn wipe(&self) -> Result<(), String> {
@@ -71,14 +74,24 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.0.ui(ui);
     }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        FilesApp::raw_input_hook(ctx, raw);
+    }
 }
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let first = args.next();
-    // Antes que nada: el proceso lector no debe abrir ni la pantalla ni el llavero.
+    // Antes que nada: los procesos que leen archivos no deben abrir ni la pantalla ni el llavero.
     if first.as_deref() == Some("lector") {
         return match iurefiles_extract::worker::serve(PdfEngine::Interno) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
+    if first.as_deref() == Some("reproductor") {
+        return match iurefiles_extract::worker::serve_media() {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
@@ -116,8 +129,14 @@ fn main() -> ExitCode {
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/iurefiles-256.png")) {
         viewport = viewport.with_icon(icon);
     }
+    // La cabecera de la aplicación es la barra de título. En macOS se quedan los botones del sistema.
+    viewport = if cfg!(target_os = "macos") {
+        viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false)
+    } else {
+        viewport.with_decorations(false).with_transparent(false)
+    };
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
-    let app = App(FilesApp::new(host, search));
+    let app = App(FilesApp::new(host, search).with_chrome(WindowChrome::detect()));
     match eframe::run_native("IureFiles", options, Box::new(|_| Ok(Box::new(app)))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
