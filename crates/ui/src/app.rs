@@ -1098,11 +1098,10 @@ fn short_folder(path: &str, sources: &[PathBuf]) -> String {
     rel.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join(" › ")
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::short_folder;
 
-    #[cfg(unix)]
     #[test]
     fn carpetas_cortas() {
         let s = ["/home/ana/Documentos".into()];

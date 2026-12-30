@@ -32,7 +32,7 @@ pub fn reveal(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        return launch(Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())));
+        launch(Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())))
     }
     #[cfg(target_os = "linux")]
     if show_items(&path).is_ok() {
