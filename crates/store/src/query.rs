@@ -5,6 +5,8 @@
 
 use std::ops::Bound;
 
+use iurefiles_model::Kind;
+
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone};
 use tantivy::Term;
 use tantivy::query::{
@@ -30,21 +32,47 @@ pub enum QueryError {
     Word(String),
 }
 
-pub(crate) struct Parsed {
-    pub query: Box<dyn Query>,
-    /// Lo que se busca en el contenido, para resaltar el fragmento.
-    pub body: Option<Box<dyn Query>>,
-}
-
 #[derive(Debug, PartialEq)]
 struct Token {
     not: bool,
-    key: Option<String>,
+    key: Option<Key>,
     value: String,
     quoted: bool,
 }
 
-const KEYS: &[&str] = &["tipo", "nombre", "carpeta", "contenido", "antes", "despues", "después", "estado"];
+/// Operadores en español e inglés.
+const KEYS: &[(&str, Key)] = &[
+    ("tipo", Key::Kind),
+    ("type", Key::Kind),
+    ("nombre", Key::Name),
+    ("name", Key::Name),
+    ("carpeta", Key::Folder),
+    ("folder", Key::Folder),
+    ("contenido", Key::Body),
+    ("content", Key::Body),
+    ("antes", Key::Before),
+    ("before", Key::Before),
+    ("despues", Key::After),
+    ("después", Key::After),
+    ("after", Key::After),
+    ("estado", Key::Status),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Key {
+    Kind,
+    Name,
+    Folder,
+    Body,
+    Before,
+    After,
+    Status,
+}
+
+fn key(word: &str) -> Option<Key> {
+    let w = word.to_lowercase();
+    KEYS.iter().find(|(k, _)| *k == w).map(|(_, k)| *k)
+}
 
 fn tokens(s: &str) -> Vec<Token> {
     let mut out = Vec::new();
@@ -64,8 +92,12 @@ fn tokens(s: &str) -> Vec<Token> {
                     }
                     t.value.push(q);
                 }
-            } else if c == ':' && t.key.is_none() && KEYS.contains(&t.value.to_lowercase().as_str()) {
-                t.key = Some(std::mem::take(&mut t.value).to_lowercase());
+            } else if c == ':'
+                && t.key.is_none()
+                && let Some(k) = key(&t.value)
+            {
+                t.key = Some(k);
+                t.value.clear();
             } else {
                 t.value.push(c);
             }
@@ -76,7 +108,7 @@ fn tokens(s: &str) -> Vec<Token> {
     }
 }
 
-pub(crate) fn parse(text: &str, f: &Fields, an: &mut TextAnalyzer) -> Result<Parsed, QueryError> {
+pub(crate) fn parse(text: &str, f: &Fields, an: &mut TextAnalyzer) -> Result<Box<dyn Query>, QueryError> {
     let toks = tokens(text);
     if toks.is_empty() {
         return Err(QueryError::Empty);
@@ -85,39 +117,51 @@ pub(crate) fn parse(text: &str, f: &Fields, an: &mut TextAnalyzer) -> Result<Par
         return Err(QueryError::TooLong);
     }
     let mut all: Vec<(Occur, Box<dyn Query>)> = Vec::new();
-    let mut body: Vec<(Occur, Box<dyn Query>)> = Vec::new();
     let mut positive = false;
     for t in &toks {
         let one = |fields: &[(Field, f32)], an: &mut TextAnalyzer| {
             words(&t.value, t.quoted, fields, an).ok_or_else(|| QueryError::Word(t.value.clone()))
         };
-        let q = match t.key.as_deref() {
+        let q = match t.key {
             None => one(&[(f.name, 4.0), (f.folder, 1.5), (f.body, 1.0)], an)?,
-            Some("nombre") => one(&[(f.name, 4.0)], an)?,
-            Some("carpeta") => one(&[(f.folder, 1.5)], an)?,
-            Some("contenido") => one(&[(f.body, 1.0)], an)?,
-            Some("tipo") => any_of(&t.value, |v| {
+            Some(Key::Name) => one(&[(f.name, 4.0)], an)?,
+            Some(Key::Folder) => one(&[(f.folder, 1.5)], an)?,
+            Some(Key::Body) => one(&[(f.body, 1.0)], an)?,
+            Some(Key::Kind) => any_of(&t.value, |v| {
                 let v = v.trim_start_matches('.');
-                vec![exact(f.kind, v), exact(f.kind, v.trim_end_matches('s')), exact(f.ext, v)]
+                let mut any = vec![exact(f.ext, v)];
+                any.extend(Kind::from_word(&fold(v, an)).map(|k| exact(f.kind, k.id())));
+                any
             }),
-            Some("estado") => any_of(&t.value, |v| vec![exact(f.status, v)]),
-            Some("antes") => range(Bound::Unbounded, Bound::Excluded(Term::from_field_i64(f.mtime, date(&t.value)?))),
-            Some(_) => range(Bound::Included(Term::from_field_i64(f.mtime, date(&t.value)?)), Bound::Unbounded),
+            Some(Key::Status) => any_of(&t.value, |v| vec![exact(f.status, v)]),
+            Some(Key::Before) => {
+                range(Bound::Unbounded, Bound::Excluded(Term::from_field_i64(f.mtime, date(&t.value)?)))
+            }
+            Some(Key::After) => {
+                range(Bound::Included(Term::from_field_i64(f.mtime, date(&t.value)?)), Bound::Unbounded)
+            }
         };
-        if !t.not
-            && matches!(t.key.as_deref(), None | Some("contenido"))
-            && let Some(q) = words(&t.value, t.quoted, &[(f.body, 1.0)], an)
-        {
-            body.push((Occur::Should, q));
-        }
         positive |= !t.not;
         all.push((if t.not { Occur::MustNot } else { Occur::Must }, q));
     }
     if !positive {
         all.push((Occur::Must, Box::new(AllQuery)));
     }
-    let body = (!body.is_empty()).then(|| Box::new(BooleanQuery::new(body)) as Box<dyn Query>);
-    Ok(Parsed { query: Box::new(BooleanQuery::new(all)), body })
+    Ok(Box::new(BooleanQuery::new(all)))
+}
+
+/// Lo que se busca en el contenido: cada palabra o frase, y si vale también como principio de otra.
+pub(crate) fn plain_words(text: &str, an: &mut TextAnalyzer) -> Vec<(Vec<String>, bool)> {
+    tokens(text)
+        .iter()
+        .filter(|t| !t.not && matches!(t.key, None | Some(Key::Body)))
+        .take(MAX_WORDS)
+        .filter_map(|t| {
+            let words: Vec<String> = fold(&t.value, an).split_whitespace().map(str::to_string).collect();
+            let prefix = !t.quoted && words.len() == 1 && words.first()?.chars().count() >= PREFIX_MIN;
+            (!words.is_empty()).then_some((words, prefix))
+        })
+        .collect()
 }
 
 /// `value` en cualquiera de `fields`: exacta, como frase si son varias palabras, o como principio.
@@ -149,12 +193,25 @@ fn words(value: &str, quoted: bool, fields: &[(Field, f32)], an: &mut TextAnalyz
     Some(Box::new(BooleanQuery::new(any)))
 }
 
-fn exact(field: Field, v: &str) -> Box<dyn Query> {
+/// Sin mayúsculas ni acentos.
+pub(crate) fn fold(s: &str, an: &mut TextAnalyzer) -> String {
+    let mut out = String::new();
+    let mut t = an.token_stream(s);
+    while t.advance() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&t.token().text);
+    }
+    out
+}
+
+pub(crate) fn exact(field: Field, v: &str) -> Box<dyn Query> {
     Box::new(TermQuery::new(Term::from_field_text(field, v), IndexRecordOption::Basic))
 }
 
 /// `tipo:pdf,docx`: cualquiera de la lista. No influye en el orden de los resultados.
-fn any_of(value: &str, f: impl Fn(&str) -> Vec<Box<dyn Query>>) -> Box<dyn Query> {
+fn any_of(value: &str, f: impl FnMut(&str) -> Vec<Box<dyn Query>>) -> Box<dyn Query> {
     let any =
         value.to_lowercase().split(',').filter(|v| !v.is_empty()).flat_map(f).map(|q| (Occur::Should, q)).collect();
     Box::new(ConstScoreQuery::new(Box::new(BooleanQuery::new(any)), 0.0))
@@ -189,14 +246,14 @@ mod tests {
     #[test]
     fn separa_palabras() {
         let t = tokens("contrato \"por escrito\" tipo:pdf carpeta:\"Mi casa\" -borrador 10:30 \"sin cerrar");
-        let v: Vec<_> = t.iter().map(|t| (t.key.as_deref(), t.value.as_str(), t.not, t.quoted)).collect();
+        let v: Vec<_> = t.iter().map(|t| (t.key, t.value.as_str(), t.not, t.quoted)).collect();
         assert_eq!(
             v,
             [
                 (None, "contrato", false, false),
                 (None, "por escrito", false, true),
-                (Some("tipo"), "pdf", false, false),
-                (Some("carpeta"), "Mi casa", false, true),
+                (Some(Key::Kind), "pdf", false, false),
+                (Some(Key::Folder), "Mi casa", false, true),
                 (None, "borrador", true, false),
                 (None, "10:30", false, false),
                 (None, "sin cerrar", false, true),

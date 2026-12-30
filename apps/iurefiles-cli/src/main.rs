@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use iurefiles_extract::PdfEngine;
-use iurefiles_store::Store;
+use iurefiles_store::{Store, StoreKey};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -23,6 +23,9 @@ struct Cli {
     /// Carpeta del índice (si no, la de datos del usuario).
     #[arg(long, global = true, env = "IUREFILES_INDICE", value_name = "CARPETA")]
     indice: Option<PathBuf>,
+    /// Llave en hexadecimal de un índice cifrado. Solo para pruebas: cualquiera ve los argumentos.
+    #[arg(long, global = true, env = "IUREFILES_LLAVE", hide = true, hide_env_values = true)]
+    llave: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -101,6 +104,9 @@ fn run(cli: Cli) -> Res<()> {
             .data_local_dir()
             .join("indice-prototipo"),
     };
+    let llave =
+        cli.llave.map(|l| StoreKey::from_hex(&l).ok_or("la llave debe tener 64 dígitos hexadecimales")).transpose()?;
+    let llave = llave.as_ref();
     match cli.cmd {
         Cmd::Lector { iureocr } => {
             iurefiles_extract::worker::serve(iureocr.map_or(PdfEngine::Interno, PdfEngine::IureOcr))?;
@@ -115,10 +121,10 @@ fn run(cli: Cli) -> Res<()> {
                 imagenes,
                 paginas: paginas.max(1),
             };
-            indexar::indexar(&dir, &carpetas, &op)?;
+            indexar::indexar(&dir, llave, &carpetas, &op)?;
         }
         Cmd::Buscar { consulta, maximo, json } => {
-            let store = Store::open(&dir)?;
+            let store = Store::open(&dir, llave)?;
             let t = Instant::now();
             let (total, hits) = store.search(&consulta.join(" "), maximo)?;
             let ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -137,7 +143,7 @@ fn run(cli: Cli) -> Res<()> {
             }
             eprintln!("{total} archivos en {ms:.0} ms");
         }
-        Cmd::Informe { fallos, json } => informe::informe(&Store::open(&dir)?, fallos, json)?,
+        Cmd::Informe { fallos, json } => informe::informe(&Store::open(&dir, llave)?, fallos, json)?,
         Cmd::Borrar { si } => {
             if !si {
                 return Err(format!("se borraría el índice de {}; repite con --si", dir.display()).into());

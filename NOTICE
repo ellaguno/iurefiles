@@ -3,3 +3,7 @@ Copyright 2026 Eduardo Llaguno Velasco
 
 El texto de los PDF se lee con pdfcraft-render y craft-pdf (ArtCraft Team y colaboradores,
 https://github.com/storytold), bajo MIT o Apache-2.0, y con sus versiones modificadas de hayro.
+
+Las fotos HEIC se leen con craft-heif, de los mismos autores y con las mismas licencias.
+
+El cifrado del índice (crates/crypt) viene de IureDesk (https://github.com/ellaguno/iuredesk).

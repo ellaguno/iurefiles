@@ -1,38 +1,54 @@
 //! Índice local: redb (qué archivos hay y en qué estado) + tantivy (texto).
 //!
-//! **Sin cifrar**: es el prototipo de la fase 0. La versión con ventana usará el cifrado de
-//! IureDesk (`docs/plan.md`).
+//! Con llave, todo lo que se escribe va cifrado (`iurefiles-crypt`). Sin ella es el índice de prueba
+//! de la línea de comandos.
 //!
 //! Orden de escritura: primero tantivy, luego redb. Si el proceso muere entre los dos, redb todavía
 //! dice «pendiente» y el archivo se vuelve a leer; nunca queda un archivo dado por leído sin su texto.
 
 mod query;
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use iurefiles_model::{FileRecord, Status};
+use iurefiles_crypt::{EncBackend, EncDirectory, Keys, MARKER_FILE, Xts};
+use iurefiles_model::{FileRecord, Kind, Status};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, TopDocs};
 use tantivy::directory::MmapDirectory;
+use tantivy::query::{AllQuery, BooleanQuery, ConstScoreQuery, Occur, Query, TermQuery};
 use tantivy::schema::{
     FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions, Value,
 };
-use tantivy::snippet::SnippetGenerator;
-use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer};
-use tantivy::{Index, IndexWriter, TantivyDocument, Term};
+use tantivy::tokenizer::{
+    AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer, TokenStream,
+};
+use tantivy::{DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
 
+pub use iurefiles_crypt::StoreKey;
 pub use query::QueryError;
 
-const FILES: TableDefinition<&str, &[u8]> = TableDefinition::new("files");
+const FILES: TableDefinition<u64, &[u8]> = TableDefinition::new("files");
 const META: TableDefinition<&str, &str> = TableDefinition::new("meta");
+/// id → (mtime del archivo, imagen).
+const THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs");
+const FILES_FILE: &str = "archivos.redb";
+const THUMBS_FILE: &str = "miniaturas.redb";
+const CACHE_TAG: &str = "CACHEDIR.TAG";
+const CACHE_TAG_BODY: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# Índice de IureFiles: se puede rehacer.\n";
 /// Si cambia, el índice anterior se rechaza y hay que rehacerlo.
-const VERSION: &str = "1";
+const VERSION: &str = "2";
 const MARK: &str = "indice-iurefiles";
 const TOKENIZER: &str = "iure";
 const WRITER_HEAP: usize = 200_000_000;
+const MAX_ORDER: usize = 64;
+const MAX_MARKS: usize = 5000;
+/// Coincidencias desde las que se prueba un fragmento.
+const MAX_WINDOWS: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -52,6 +68,12 @@ pub enum StoreError {
     NotAnIndex(PathBuf),
     #[error("no hay índice en {0}")]
     Missing(PathBuf),
+    #[error("el índice está cifrado y falta su llave")]
+    NeedsKey,
+    #[error("el índice no está cifrado")]
+    Plain,
+    #[error("{0}")]
+    Crypt(#[from] iurefiles_crypt::CryptError),
     #[error("el índice es de otra versión; bórralo y vuelve a indexar")]
     Version,
 }
@@ -68,11 +90,13 @@ pub(crate) struct Fields {
     id: Field,
     name: Field,
     folder: Field,
+    under: Field,
     ext: Field,
     kind: Field,
     status: Field,
     mtime: Field,
-    path: Field,
+    size: Field,
+    order: Field,
     body: Field,
 }
 
@@ -80,52 +104,132 @@ pub(crate) struct Fields {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Hit {
     pub path: String,
-    pub score: f32,
     pub kind: String,
     pub mtime: i64,
     /// Trozo del contenido donde aparece lo buscado, con las coincidencias entre `«»`.
     pub snippet: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sort {
+    /// Lo que mejor coincide; sin texto que buscar, lo más reciente.
+    #[default]
+    Best,
+    Newest,
+    Oldest,
+    Largest,
+    Smallest,
+    Name,
+    NameDesc,
+}
+
+/// Una búsqueda con sus filtros.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Search {
+    /// Vacío: todos los archivos que pasen los filtros.
+    pub text: String,
+    /// Vacío: de cualquier tipo.
+    pub kinds: Vec<Kind>,
+    /// Solo lo que cuelga de esta carpeta.
+    pub under: Option<String>,
+    pub sort: Sort,
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Results {
+    pub total: usize,
+    pub ids: Vec<u64>,
+}
+
+/// Dónde está cada cosa buscada dentro de un texto, para resaltarla.
+pub type Marks = Vec<std::ops::Range<usize>>;
+
 pub struct Store {
     dir: PathBuf,
     db: Database,
+    /// Miniaturas, aparte: se pueden tirar y rehacer.
+    thumbs: Database,
     index: Index,
+    reader: IndexReader,
     f: Fields,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Row {
+    path: String,
+    #[serde(flatten)]
+    rec: FileRecord,
+}
+
 impl Store {
-    /// Abre el índice de `dir` o lo crea. No toca una carpeta con otras cosas.
-    pub fn create(dir: &Path) -> Result<Self> {
+    /// Abre el índice de `dir` o lo crea, cifrado si hay `key`. No toca una carpeta con otras cosas.
+    pub fn create(dir: &Path, key: Option<&StoreKey>) -> Result<Self> {
         if !dir.join(MARK).exists() {
-            if dir.exists() && fs::read_dir(dir)?.next().is_some() {
+            // La marca de cifrado sola es de un intento que se quedó a la mitad.
+            let foreign = |e: std::io::Result<fs::DirEntry>| e.is_ok_and(|e| e.file_name() != MARKER_FILE);
+            if dir.exists() && fs::read_dir(dir)?.any(foreign) {
                 return Err(StoreError::NotAnIndex(dir.to_path_buf()));
             }
-            fs::create_dir_all(dir.join("texto"))?;
+            fs::create_dir_all(dir)?;
             private(dir)?;
+            if let Some(k) = key {
+                iurefiles_crypt::write_marker(dir, k)?;
+            }
+            // Marca estándar para que los programas de respaldo se la salten.
+            fs::write(dir.join(CACHE_TAG), CACHE_TAG_BODY)?;
             fs::write(dir.join(MARK), VERSION)?;
         }
-        Self::open(dir)
+        Self::open(dir, key)
     }
 
-    pub fn open(dir: &Path) -> Result<Self> {
+    pub fn open(dir: &Path, key: Option<&StoreKey>) -> Result<Self> {
         let Ok(v) = fs::read_to_string(dir.join(MARK)) else {
             return Err(StoreError::Missing(dir.to_path_buf()));
         };
         if v.trim() != VERSION {
             return Err(StoreError::Version);
         }
-        let db = Database::create(dir.join("archivos.redb"))?;
+        let keys = match (key, iurefiles_crypt::is_encrypted(dir)) {
+            (Some(k), true) => {
+                iurefiles_crypt::verify_marker(dir, k)?;
+                Some(Keys::new(k))
+            }
+            (None, false) => None,
+            (None, true) => return Err(StoreError::NeedsKey),
+            (Some(_), false) => return Err(StoreError::Plain),
+        };
+        let db = |name: &str, x: Option<&Arc<Xts>>| -> Result<Database> {
+            let p = dir.join(name);
+            Ok(match x {
+                Some(x) => Database::builder().create_with_backend(EncBackend::open(&p, Arc::clone(x))?)?,
+                None => Database::create(p)?,
+            })
+        };
+        let thumbs = db(THUMBS_FILE, keys.as_ref().map(|k| &k.thumbs))?;
+        let db = db(FILES_FILE, keys.as_ref().map(|k| &k.records))?;
         let tx = db.begin_write()?;
         tx.open_table(FILES)?;
         tx.open_table(META)?;
         tx.commit()?;
+        let tx = thumbs.begin_write()?;
+        tx.open_table(THUMBS)?;
+        tx.commit()?;
         let (schema, f) = schema();
         let text = dir.join("texto");
         fs::create_dir_all(&text)?;
-        let index = Index::open_or_create(MmapDirectory::open(&text)?, schema)?;
+        let index = match keys {
+            Some(k) => Index::open_or_create(EncDirectory::open(&text, k.text)?, schema)?,
+            None => Index::open_or_create(MmapDirectory::open(&text)?, schema)?,
+        };
         index.tokenizers().register(TOKENIZER, analyzer());
-        Ok(Self { dir: dir.to_path_buf(), db, index, f })
+        let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+        Ok(Self { dir: dir.to_path_buf(), db, thumbs, index, reader, f })
+    }
+
+    /// ¿Hay un índice en `dir`, aunque no se pueda abrir?
+    pub fn exists(dir: &Path) -> bool {
+        dir.join(MARK).exists()
     }
 
     /// Borra el índice de `dir`, solo si de verdad es uno.
@@ -135,8 +239,9 @@ impl Store {
         }
         // La marca va al final: si algo falla a la mitad, se puede repetir.
         fs::remove_dir_all(dir.join("texto")).or_else(ignore_missing)?;
-        fs::remove_file(dir.join("archivos.redb")).or_else(ignore_missing)?;
-        fs::remove_file(dir.join(MARK))?;
+        for f in [FILES_FILE, THUMBS_FILE, MARKER_FILE, CACHE_TAG, MARK] {
+            fs::remove_file(dir.join(f)).or_else(ignore_missing)?;
+        }
         // Si el usuario guardó algo más ahí, la carpeta se queda.
         let _ = fs::remove_dir(dir);
         Ok(())
@@ -163,8 +268,22 @@ impl Store {
         let t = tx.open_table(FILES)?;
         let mut out = HashMap::new();
         for r in t.iter()? {
-            let (k, v) = r?;
-            out.insert(k.value().to_string(), serde_json::from_slice(v.value())?);
+            let row: Row = serde_json::from_slice(r?.1.value())?;
+            out.insert(row.path, row.rec);
+        }
+        Ok(out)
+    }
+
+    /// Ruta y datos de unos archivos. Los que ya no están se omiten.
+    pub fn records(&self, ids: &[u64]) -> Result<Vec<(String, FileRecord)>> {
+        let tx = self.db.begin_read()?;
+        let t = tx.open_table(FILES)?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(v) = t.get(id)? {
+                let row: Row = serde_json::from_slice(v.value())?;
+                out.push((row.path, row.rec));
+            }
         }
         Ok(out)
     }
@@ -180,38 +299,143 @@ impl Store {
         Ok(tx.commit()?)
     }
 
+    /// Miniatura guardada, si es de esta versión del archivo (`mtime`). Vacía: no se pudo hacer.
+    pub fn thumb(&self, id: u64, mtime: i64) -> Result<Option<Vec<u8>>> {
+        let tx = self.thumbs.begin_read()?;
+        let t = tx.open_table(THUMBS)?;
+        Ok(t.get(id)?.and_then(|v| {
+            let (at, data) = v.value();
+            (at == mtime).then(|| data.to_vec())
+        }))
+    }
+
+    pub fn set_thumb(&self, id: u64, mtime: i64, data: &[u8]) -> Result<()> {
+        let tx = self.thumbs.begin_write()?;
+        tx.open_table(THUMBS)?.insert(id, (mtime, data))?;
+        Ok(tx.commit()?)
+    }
+
     pub fn writer(&self) -> Result<Writer<'_>> {
         Ok(Writer { store: self, w: self.index.writer(WRITER_HEAP)?, puts: HashMap::new(), removes: Vec::new() })
     }
 
     /// Busca. Devuelve cuántos archivos hay en total y los `limit` mejores.
-    pub fn search(&self, text: &str, limit: usize) -> Result<(usize, Vec<Hit>)> {
+    pub fn find(&self, s: &Search) -> Result<Results> {
         let mut an = analyzer();
-        let parsed = query::parse(text, &self.f, &mut an)?;
-        let searcher = self.index.reader()?.searcher();
-        let (total, top) =
-            searcher.search(&parsed.query, &(Count, TopDocs::with_limit(limit.max(1)).order_by_score()))?;
-        let snippets = match &parsed.body {
-            Some(q) => {
-                let mut g = SnippetGenerator::create(&searcher, q, self.f.body)?;
-                g.set_max_num_chars(160);
-                Some(g)
-            }
-            None => None,
-        };
-        let mut hits = Vec::with_capacity(top.len());
-        for (score, at) in top {
-            let d: TantivyDocument = searcher.doc(at)?;
-            let s = |f: Field| d.get_first(f).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-            hits.push(Hit {
-                path: s(self.f.path),
-                score,
-                kind: s(self.f.kind),
-                mtime: d.get_first(self.f.mtime).and_then(|v| v.as_i64()).unwrap_or(0),
-                snippet: snippets.as_ref().and_then(|g| mark(&g.snippet_from_doc(&d))),
-            });
+        let mut all: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        let bare = s.text.trim().is_empty();
+        all.push((Occur::Must, if bare { Box::new(AllQuery) } else { query::parse(&s.text, &self.f, &mut an)? }));
+        if !s.kinds.is_empty() {
+            let any = s.kinds.iter().map(|k| (Occur::Should, query::exact(self.f.kind, k.id()))).collect();
+            all.push((Occur::Must, Box::new(ConstScoreQuery::new(Box::new(BooleanQuery::new(any)), 0.0))));
         }
-        Ok((total, hits))
+        if let Some(u) = &s.under {
+            all.push((Occur::Must, Box::new(ConstScoreQuery::new(query::exact(self.f.under, u), 0.0))));
+        }
+        let q = BooleanQuery::new(all);
+        let searcher = self.reader.searcher();
+        let top = TopDocs::with_limit(s.limit.max(1));
+        let at = |v: Vec<DocAddress>, total| self.ids(&searcher, total, v);
+        macro_rules! by {
+            ($c:expr) => {{
+                let (n, v) = searcher.search(&q, &(Count, $c))?;
+                at(v.into_iter().map(|(_, d)| d).collect(), n)
+            }};
+        }
+        let sort = if bare && s.sort == Sort::Best { Sort::Newest } else { s.sort };
+        match sort {
+            Sort::Best => by!(top.order_by_score()),
+            Sort::Newest => by!(top.order_by_fast_field::<i64>("mtime", Order::Desc)),
+            Sort::Oldest => by!(top.order_by_fast_field::<i64>("mtime", Order::Asc)),
+            Sort::Largest => by!(top.order_by_u64_field("size", Order::Desc)),
+            Sort::Smallest => by!(top.order_by_u64_field("size", Order::Asc)),
+            Sort::Name => by!(top.order_by_string_fast_field("order", Order::Asc)),
+            Sort::NameDesc => by!(top.order_by_string_fast_field("order", Order::Desc)),
+        }
+    }
+
+    fn ids(&self, searcher: &Searcher, total: usize, docs: Vec<DocAddress>) -> Result<Results> {
+        let mut cols = HashMap::new();
+        let mut ids = Vec::with_capacity(docs.len());
+        for d in docs {
+            let col = match cols.entry(d.segment_ord) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => e.insert(searcher.segment_reader(d.segment_ord).fast_fields().u64("id")?),
+            };
+            ids.extend(col.first(d.doc_id));
+        }
+        Ok(Results { total, ids })
+    }
+
+    /// Texto guardado de un archivo.
+    pub fn body(&self, id: u64) -> Result<Option<String>> {
+        Ok(self.doc(id)?.and_then(|d| d.get_first(self.f.body).and_then(|v| v.as_str()).map(str::to_string)))
+    }
+
+    fn doc(&self, id: u64) -> Result<Option<TantivyDocument>> {
+        let searcher = self.reader.searcher();
+        let q = TermQuery::new(Term::from_field_u64(self.f.id, id), IndexRecordOption::Basic);
+        let top = searcher.search(&q, &TopDocs::with_limit(1).order_by_score())?;
+        Ok(match top.first() {
+            Some((_, at)) => Some(searcher.doc(*at)?),
+            None => None,
+        })
+    }
+
+    /// Trozo del contenido, en un renglón, donde aparece más de lo buscado; y qué resaltar en él.
+    pub fn snippet(&self, text: &str, id: u64, max: usize) -> Result<Option<(String, Marks)>> {
+        let Some(body) = self.body(id)? else { return Ok(None) };
+        let marks = self.marks(text, &body);
+        Ok(window(&body, &marks, max).map(|w| tidy(&body, w, &marks)))
+    }
+
+    /// Dónde aparece lo buscado en `body`: palabras, principios de palabra y frases.
+    pub fn marks(&self, text: &str, body: &str) -> Marks {
+        let mut an = analyzer();
+        let wanted = query::plain_words(text, &mut an);
+        let mut out = Marks::new();
+        let Some(longest) = wanted.iter().map(|(w, _)| w.len()).max() else { return out };
+        // Las últimas palabras leídas, para reconocer frases.
+        let mut recent: VecDeque<(String, std::ops::Range<usize>)> = VecDeque::new();
+        let mut t = an.token_stream(body);
+        while t.advance() && out.len() < MAX_MARKS {
+            let k = t.token();
+            if recent.len() == longest {
+                recent.pop_front();
+            }
+            recent.push_back((k.text.clone(), k.offset_from..k.offset_to));
+            let hit = wanted.iter().filter_map(|(words, prefix)| {
+                let tail = recent.range(recent.len().checked_sub(words.len())?..);
+                let same = tail
+                    .clone()
+                    .zip(words)
+                    .all(|((have, _), want)| have == want || (*prefix && have.starts_with(want.as_str())));
+                same.then(|| tail.clone().next().map(|(_, r)| r.start)).flatten()
+            });
+            if let Some(start) = hit.min() {
+                // Una frase puede contener palabras ya marcadas.
+                while out.last().is_some_and(|m| m.start >= start) {
+                    out.pop();
+                }
+                let start = out.last().map_or(start, |m| start.max(m.end));
+                out.push(start..k.offset_to);
+            }
+        }
+        out
+    }
+
+    /// Lo de siempre para la línea de comandos: total y los `limit` mejores, con fragmento.
+    pub fn search(&self, text: &str, limit: usize) -> Result<(usize, Vec<Hit>)> {
+        if text.trim().is_empty() {
+            return Err(QueryError::Empty.into());
+        }
+        let r = self.find(&Search { text: text.into(), limit, ..Search::default() })?;
+        let mut hits = Vec::with_capacity(r.ids.len());
+        for (path, rec) in self.records(&r.ids)? {
+            let snippet = self.snippet(text, rec.id, 160)?.map(|(s, m)| mark(&s, &m));
+            hits.push(Hit { path, kind: rec.kind.id().into(), mtime: rec.mtime, snippet });
+        }
+        Ok((r.total, hits))
     }
 }
 
@@ -219,8 +443,8 @@ impl Store {
 pub struct Writer<'a> {
     store: &'a Store,
     w: IndexWriter,
-    puts: HashMap<String, FileRecord>,
-    removes: Vec<String>,
+    puts: HashMap<u64, Row>,
+    removes: Vec<u64>,
 }
 
 impl Writer<'_> {
@@ -229,31 +453,37 @@ impl Writer<'_> {
         let f = &self.store.f;
         self.w.delete_term(Term::from_field_u64(f.id, rec.id));
         let p = Path::new(path);
+        let name = p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
         let mut d = TantivyDocument::default();
         d.add_u64(f.id, rec.id);
-        d.add_text(f.name, p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+        d.add_text(f.order, query::fold(&name, &mut analyzer()).chars().take(MAX_ORDER).collect::<String>());
+        d.add_text(f.name, name);
         d.add_text(f.folder, p.parent().map(|n| n.to_string_lossy()).unwrap_or_default());
+        for a in p.ancestors().skip(1) {
+            d.add_text(f.under, a.to_string_lossy());
+        }
         d.add_text(f.ext, &rec.ext);
         d.add_text(f.kind, rec.kind.id());
         d.add_text(f.status, rec.status.id());
         d.add_i64(f.mtime, rec.mtime);
-        d.add_text(f.path, path);
+        d.add_u64(f.size, rec.size);
         if !body.is_empty() {
             d.add_text(f.body, body);
         }
         self.w.add_document(d)?;
-        self.puts.insert(path.to_string(), rec.clone());
+        self.put_record(path, rec);
         Ok(())
     }
 
     /// Guarda solo los datos de un archivo; su texto en el índice se queda como estaba.
     pub fn put_record(&mut self, path: &str, rec: &FileRecord) {
-        self.puts.insert(path.to_string(), rec.clone());
+        self.puts.insert(rec.id, Row { path: path.to_string(), rec: rec.clone() });
     }
 
-    pub fn remove(&mut self, path: &str, id: u64) {
+    pub fn remove(&mut self, id: u64) {
         self.w.delete_term(Term::from_field_u64(self.store.f.id, id));
-        self.removes.push(path.to_string());
+        self.puts.remove(&id);
+        self.removes.push(id);
     }
 
     pub fn commit(&mut self) -> Result<()> {
@@ -261,20 +491,43 @@ impl Writer<'_> {
         let tx = self.store.db.begin_write()?;
         {
             let mut t = tx.open_table(FILES)?;
-            for p in self.removes.drain(..) {
-                t.remove(p.as_str())?;
+            for id in &self.removes {
+                t.remove(id)?;
             }
-            for (p, r) in self.puts.drain() {
-                t.insert(p.as_str(), serde_json::to_vec(&r)?.as_slice())?;
+            for (id, row) in self.puts.drain() {
+                t.insert(id, serde_json::to_vec(&row)?.as_slice())?;
             }
         }
-        Ok(tx.commit()?)
+        tx.commit()?;
+        if !self.removes.is_empty() {
+            let tx = self.store.thumbs.begin_write()?;
+            {
+                let mut t = tx.open_table(THUMBS)?;
+                for id in self.removes.drain(..) {
+                    t.remove(id)?;
+                }
+            }
+            tx.commit()?;
+        }
+        Ok(self.store.reader.reload()?)
+    }
+
+    /// Confirma y rehace los segmentos, para que de lo borrado no quede texto en disco.
+    pub fn purge(mut self) -> Result<()> {
+        self.commit()?;
+        let ids = self.store.index.searchable_segment_ids()?;
+        if !ids.is_empty() {
+            self.w.merge(&ids).wait()?;
+        }
+        self.w.garbage_collect_files().wait()?;
+        self.finish()
     }
 
     /// Confirma y espera a que tantivy termine de juntar segmentos.
     pub fn finish(mut self) -> Result<()> {
         self.commit()?;
-        Ok(self.w.wait_merging_threads()?)
+        self.w.wait_merging_threads()?;
+        Ok(self.store.reader.reload()?)
     }
 }
 
@@ -294,14 +547,16 @@ fn schema() -> (Schema, Fields) {
     let ix = |rec| TextFieldIndexing::default().set_tokenizer(TOKENIZER).set_index_option(rec);
     let text = TextOptions::default().set_indexing_options(ix(IndexRecordOption::WithFreqsAndPositions));
     let f = Fields {
-        id: b.add_u64_field("id", INDEXED),
+        id: b.add_u64_field("id", INDEXED | FAST),
         name: b.add_text_field("name", text.clone()),
         folder: b.add_text_field("folder", text.clone()),
+        under: b.add_text_field("under", STRING),
         ext: b.add_text_field("ext", STRING),
-        kind: b.add_text_field("kind", STRING | STORED),
+        kind: b.add_text_field("kind", STRING),
         status: b.add_text_field("status", STRING),
-        mtime: b.add_i64_field("mtime", INDEXED | FAST | STORED),
-        path: b.add_text_field("path", STORED),
+        mtime: b.add_i64_field("mtime", INDEXED | FAST),
+        size: b.add_u64_field("size", FAST),
+        order: b.add_text_field("order", TextOptions::default().set_fast("raw")),
         body: b.add_text_field("body", text | STORED),
     };
     (b.build(), f)
@@ -316,25 +571,77 @@ fn analyzer() -> TextAnalyzer {
         .build()
 }
 
-fn mark(s: &tantivy::snippet::Snippet) -> Option<String> {
-    let t = s.fragment();
-    if t.is_empty() || s.highlighted().is_empty() {
-        return None;
-    }
-    let mut out = String::new();
-    let mut at = 0;
-    for r in s.highlighted() {
-        if r.start < at {
-            continue;
+/// Los `max` bytes de `body` con más coincidencias distintas.
+fn window(body: &str, marks: &Marks, max: usize) -> Option<std::ops::Range<usize>> {
+    let word = |r: &std::ops::Range<usize>| body.get(r.clone()).unwrap_or_default().to_lowercase();
+    let mut best: Option<(usize, usize)> = None;
+    for (i, m) in marks.iter().enumerate().take(MAX_WINDOWS) {
+        let near = marks.iter().skip(i).take_while(|n| n.end <= m.start.saturating_add(max));
+        let n = near.map(word).collect::<HashSet<_>>().len();
+        if best.is_none_or(|(b, _)| n > b) {
+            best = Some((n, m.start));
         }
-        out.push_str(t.get(at..r.start)?);
+    }
+    let first = best?.1;
+    // Un poco de contexto antes, desde el principio de una palabra.
+    let from = floor(body, first.saturating_sub(max / 4));
+    let from = match body.get(from..first)?.find(char::is_whitespace) {
+        Some(i) if from > 0 => from + i,
+        _ => from,
+    };
+    Some(from..floor(body, from.saturating_add(max)))
+}
+
+/// El límite de letra más cercano hacia atrás.
+fn floor(s: &str, at: usize) -> usize {
+    (0..=at.min(s.len())).rev().find(|i| s.is_char_boundary(*i)).unwrap_or(0)
+}
+
+/// El trozo `w` de `body` en un solo renglón, con sus marcas corridas a su nuevo lugar.
+fn tidy(body: &str, w: std::ops::Range<usize>, marks: &Marks) -> (String, Marks) {
+    let mut out = String::from(if w.start > 0 { "…" } else { "" });
+    let mut moved = Marks::new();
+    let mut inside = marks.iter().filter(|m| m.start >= w.start && m.end <= w.end).peekable();
+    let mut start = None;
+    for (i, c) in body.get(w.clone()).unwrap_or_default().char_indices() {
+        let at = w.start + i;
+        if let (Some(from), Some(m)) = (start, inside.peek())
+            && at >= m.end
+        {
+            moved.push(from..out.len());
+            start = None;
+            inside.next();
+        }
+        if start.is_none() && inside.peek().is_some_and(|m| at >= m.start) {
+            start = Some(out.len());
+        }
+        if !c.is_whitespace() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with([' ', '…']) {
+            out.push(' ');
+        }
+    }
+    if let Some(from) = start {
+        moved.push(from..out.len());
+    }
+    if w.end < body.len() {
+        out.push('…');
+    }
+    (out, moved)
+}
+
+/// Las coincidencias entre `«»`, para la línea de comandos.
+fn mark(s: &str, marks: &Marks) -> String {
+    let (mut out, mut at) = (String::new(), 0);
+    for r in marks {
+        out.push_str(s.get(at..r.start).unwrap_or_default());
         out.push('«');
-        out.push_str(t.get(r.clone())?);
+        out.push_str(s.get(r.clone()).unwrap_or_default());
         out.push('»');
         at = r.end;
     }
-    out.push_str(t.get(at..)?);
-    Some(out.split_whitespace().collect::<Vec<_>>().join(" "))
+    out.push_str(s.get(at..).unwrap_or_default());
+    out.trim().to_string()
 }
 
 fn ignore_missing(e: std::io::Error) -> std::io::Result<()> {

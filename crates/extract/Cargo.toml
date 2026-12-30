@@ -13,7 +13,10 @@ workspace = true
 
 [dependencies]
 iurefiles-model = { workspace = true }
+base64 = { workspace = true }
+craft-heif = { workspace = true }
 encoding_rs = { workspace = true }
+image = { workspace = true }
 pdfcraft-render = { workspace = true }
 quick-xml = { workspace = true }
 serde = { workspace = true }
@@ -21,6 +24,7 @@ serde_json = { workspace = true }
 zip = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+landlock = { workspace = true }
 rustix = { workspace = true }
 
 [dev-dependencies]

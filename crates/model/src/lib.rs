@@ -39,6 +39,38 @@ impl Kind {
         }
     }
 
+    pub const ALL: [Kind; 11] = [
+        Kind::Pdf,
+        Kind::Documento,
+        Kind::Hoja,
+        Kind::Presentacion,
+        Kind::Imagen,
+        Kind::Texto,
+        Kind::Codigo,
+        Kind::Audio,
+        Kind::Video,
+        Kind::Comprimido,
+        Kind::Otro,
+    ];
+
+    /// Lo que se escribe en `tipo:`, en español o inglés, singular o plural, sin acentos.
+    pub fn from_word(w: &str) -> Option<Kind> {
+        Some(match w {
+            "pdf" | "pdfs" => Kind::Pdf,
+            "documento" | "documentos" | "document" | "documents" | "word" => Kind::Documento,
+            "hoja" | "hojas" | "sheet" | "sheets" | "excel" => Kind::Hoja,
+            "presentacion" | "presentaciones" | "presentation" | "presentations" | "powerpoint" => Kind::Presentacion,
+            "texto" | "textos" | "text" => Kind::Texto,
+            "codigo" | "code" => Kind::Codigo,
+            "imagen" | "imagenes" | "image" | "images" | "foto" | "fotos" => Kind::Imagen,
+            "audio" | "audios" => Kind::Audio,
+            "video" | "videos" => Kind::Video,
+            "comprimido" | "comprimidos" | "archive" | "archives" => Kind::Comprimido,
+            "otro" | "otros" | "other" => Kind::Otro,
+            _ => return None,
+        })
+    }
+
     /// Nombre que se guarda en el índice y se escribe en `tipo:`.
     pub fn id(self) -> &'static str {
         match self {
@@ -123,4 +155,7 @@ pub struct FileRecord {
     /// Ya se intentó con OCR; no se repite mientras el archivo no cambie.
     #[serde(default)]
     pub ocr: bool,
+    /// Abrirlo lo descargaría: ni texto ni miniatura.
+    #[serde(default)]
+    pub remote: bool,
 }

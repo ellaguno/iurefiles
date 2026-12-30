@@ -305,8 +305,7 @@ ninguna herramienta revela nada de una carpeta sin permiso, y que funciona con l
 ### Fase 3 — Ligar con Iurefficient
 
 Catálogo, sugerencias con motivo, reglas por carpeta, subir copia, panel en IureDesk, filtros de
-entidades por MCP. Registrar
-referencias si el servidor ya ofrece §6.3.
+entidades por MCP. Registrar referencias si el servidor ya ofrece §6.3.
 
 **Listo cuando:** en una muestra revisada a mano, al menos 90 % de las sugerencias de confianza alta
 son correctas.

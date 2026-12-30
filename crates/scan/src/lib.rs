@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use ignore::WalkBuilder;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 /// Exclusiones del usuario, con la sintaxis de `.gitignore`.
 pub const IGNORE_FILE: &str = ".iurefilesignore";
@@ -41,6 +42,10 @@ pub struct Found {
 #[derive(Debug, Default)]
 pub struct Scan {
     pub files: Vec<Found>,
+    /// Carpetas visitadas que no son de red: las que se pueden vigilar.
+    pub dirs: Vec<PathBuf>,
+    /// La carpeta existe pero no tiene nada: quizá es una unidad que se desconectó.
+    pub empty: bool,
     /// Carpetas o archivos que no se pudieron mirar. Lo que cuelga de ellos **no** se da por borrado.
     pub unreadable: Vec<PathBuf>,
     /// Archivos omitidos por parecer llaves o contraseñas.
@@ -61,11 +66,29 @@ fn looks_secret(path: &Path, size: u64) -> bool {
         || name.starts_with("id_ed25519")
 }
 
-/// Recorre `root`. `skip` son carpetas que no se visitan (la del propio índice).
+/// Comprueba una exclusión del usuario; devuelve qué tiene de malo.
+pub fn check_exclude(line: &str) -> Result<(), String> {
+    let mut b = GitignoreBuilder::new("/");
+    b.add_line(None, line).map_err(|e| e.to_string())?;
+    b.build().map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn excludes(root: &Path, lines: &[String]) -> Gitignore {
+    let mut b = GitignoreBuilder::new(root);
+    for l in lines {
+        // Las malas ya se rechazaron al escribirlas.
+        let _ = b.add_line(None, l);
+    }
+    b.build().unwrap_or_else(|_| Gitignore::empty())
+}
+
+/// Recorre `root`. `skip` son carpetas que no se visitan (la del propio índice) y `exclude`, las
+/// exclusiones del usuario, con la sintaxis de `.gitignore`.
 ///
 /// No sigue enlaces simbólicos ni entra en carpetas ocultas.
-pub fn scan(root: &Path, skip: &[PathBuf]) -> Scan {
-    let mut out = Scan::default();
+pub fn scan(root: &Path, skip: &[PathBuf], exclude: &[String]) -> Scan {
+    let mut out = Scan { empty: std::fs::read_dir(root).is_ok_and(|mut d| d.next().is_none()), ..Scan::default() };
+    let exclude = excludes(root, exclude);
     let mut mounts = Mounts::load();
     let skip = skip.to_vec();
     let walker = WalkBuilder::new(root)
@@ -74,7 +97,14 @@ pub fn scan(root: &Path, skip: &[PathBuf]) -> Scan {
         .follow_links(false)
         .add_custom_ignore_filename(IGNORE_FILE)
         .filter_entry(move |e| {
-            if e.depth() == 0 || !e.file_type().is_some_and(|t| t.is_dir()) {
+            if e.depth() == 0 {
+                return true;
+            }
+            let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+            if exclude.matched(e.path(), is_dir).is_ignore() {
+                return false;
+            }
+            if !is_dir {
                 return true;
             }
             let name = e.file_name().to_string_lossy();
@@ -92,6 +122,9 @@ pub fn scan(root: &Path, skip: &[PathBuf]) -> Scan {
             }
         };
         if !entry.file_type().is_some_and(|t| t.is_file()) {
+            if entry.file_type().is_some_and(|t| t.is_dir()) && !mounts.is_remote(entry.path()) {
+                out.dirs.push(entry.into_path());
+            }
             continue;
         }
         let Ok(meta) = entry.metadata() else {
@@ -210,13 +243,18 @@ mod tests {
         fs::create_dir(p.join("cache")).unwrap();
         fs::write(p.join("cache").join(CACHE_TAG), "x").unwrap();
         fs::write(p.join("cache/no.txt"), "x").unwrap();
+        fs::create_dir(p.join("a/b")).unwrap();
+        for n in ["a/b/no.txt", "a/x.tmp", "solo.txt", "a/solo.txt"] {
+            fs::write(p.join(n), "x").unwrap();
+        }
         fs::write(p.join("llave.pem"), "x").unwrap();
         fs::write(p.join("servidor.key"), "x").unwrap();
         fs::write(p.join("id_rsa"), "x").unwrap();
         fs::write(p.join("charla.key"), vec![0u8; 70_000]).unwrap();
         fs::write(p.join(IGNORE_FILE), "privado/\n").unwrap();
-        let s = scan(p, &[p.join("indice")]);
-        assert_eq!(names(&s), ["charla.key", "en_a.txt"]);
+        let s = scan(p, &[p.join("indice")], &["/a/b/".into(), "*.tmp".into(), "/solo.txt".into()]);
+        assert_eq!(names(&s), ["charla.key", "en_a.txt", "solo.txt"]);
+        assert_eq!(s.dirs, [p.to_path_buf(), p.join("a")]);
         assert_eq!(s.secrets, 3);
     }
 
@@ -227,7 +265,7 @@ mod tests {
         let fuera = tempfile::tempdir().unwrap();
         fs::write(fuera.path().join("ajeno.txt"), "x").unwrap();
         std::os::unix::fs::symlink(fuera.path(), d.path().join("enlace")).unwrap();
-        assert!(scan(d.path(), &[]).files.is_empty());
+        assert!(scan(d.path(), &[], &[]).files.is_empty());
     }
 
     #[test]
@@ -244,7 +282,9 @@ mod tests {
 
     #[test]
     fn carpeta_que_no_existe() {
-        let s = scan(Path::new("/no/existe/iurefiles"), &[]);
+        let s = scan(Path::new("/no/existe/iurefiles"), &[], &[]);
+        assert!(!s.empty);
+        assert!(scan(tempfile::tempdir().unwrap().path(), &[], &[]).empty);
         assert!(s.files.is_empty());
         assert_eq!(s.unreadable.len(), 1);
     }

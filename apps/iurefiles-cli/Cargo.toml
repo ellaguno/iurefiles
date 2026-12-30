@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 iurefiles-model = { workspace = true }
 iurefiles-scan = { workspace = true }
+iurefiles-engine = { workspace = true }
 iurefiles-extract = { workspace = true }
 iurefiles-store = { workspace = true }
 chrono = { workspace = true }

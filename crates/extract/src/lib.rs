@@ -8,6 +8,7 @@ mod hyphens;
 mod iureocr;
 mod office;
 mod pdf;
+mod picture;
 mod plain;
 pub mod pool;
 pub mod worker;
@@ -20,6 +21,7 @@ use iurefiles_model::Status;
 use serde::{Deserialize, Serialize};
 
 pub use iureocr::{Ocr, OcrRead};
+pub use picture::{MAX_PX, Picture, PictureRequest, can_picture};
 
 /// Texto máximo por archivo, en bytes; lo que sigue no se busca.
 pub const MAX_TEXT: usize = 4 * 1024 * 1024;

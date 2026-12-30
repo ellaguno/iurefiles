@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+iurefiles-crypt = { workspace = true }
 iurefiles-model = { workspace = true }
 chrono = { workspace = true }
 redb = { workspace = true }

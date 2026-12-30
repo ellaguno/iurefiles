@@ -24,19 +24,34 @@ unreachable = "deny"
 [workspace.dependencies]
 iurefiles-model = { path = "crates/model" }
 iurefiles-scan = { path = "crates/scan" }
+iurefiles-crypt = { path = "crates/crypt" }
+iurefiles-engine = { path = "crates/engine" }
 iurefiles-extract = { path = "crates/extract" }
 iurefiles-store = { path = "crates/store" }
+# Cifrado: las mismas versiones que IureDesk.
+aes = "0.8"
+getrandom = "0.2"
+hmac = "0.12"
+sha2 = "0.10"
+zeroize = "1"
+proptest = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive", "env"] }
+base64 = "0.22"
+craft-heif = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
 directories = "6"
 encoding_rs = "0.8"
 ignore = "0.4"
+# Sin AVIF: su decodificador es C.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+landlock = "0.4"
+notify = "9"
 quick-xml = "0.43"
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 # Mismas versiones mayores que IureDesk (redb, no SQLite; tantivy sin zstd, que es C).
 redb = "4"
 tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["process", "thread"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
