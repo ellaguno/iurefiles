@@ -16,7 +16,7 @@ use iurefiles_engine::Wake;
 use iurefiles_engine::passes::ReadOptions;
 use iurefiles_extract::pool::WorkerCommand;
 use iurefiles_store::{Store, StoreKey};
-use iurefiles_ui::{Blocked, Core, FilesApp, Host};
+use iurefiles_ui::{Blocked, Core, FilesApp, Host, Trash};
 
 const WORKER: &str = r#"while read -r l; do
     p=$(echo "$l" | sed 's/.*"path":"\([^"]*\)".*/\1/')
@@ -43,7 +43,13 @@ impl Host for TestHost {
         store.set_meta("interfaz", r#"{"lang":"es"}"#).unwrap();
         let worker = WorkerCommand { program: "/bin/sh".into(), args: vec!["-c".into(), WORKER.into()] };
         let media = iurefiles_media::Launch { program: "/bin/false".into(), args: Vec::new() };
-        Core::start(store, &self.dir, ReadOptions::new(worker), media, wake).map_err(|e| Blocked::Other(e.to_string()))
+        // La papelera de verdad no es para pruebas.
+        #[cfg(target_os = "linux")]
+        let trash = Trash::at(self.dir.with_file_name("papelera"));
+        #[cfg(not(target_os = "linux"))]
+        let trash = Trash::system();
+        Core::start(store, &self.dir, ReadOptions::new(worker), media, trash, wake)
+            .map_err(|e| Blocked::Other(e.to_string()))
     }
 
     fn wipe(&self) -> Result<(), String> {
@@ -258,4 +264,123 @@ fn secciones_plegables() {
     until(&mut h, "Todas (0)", false);
     h.get_by_label("Carpetas").click();
     until(&mut h, "Todas (0)", true);
+}
+
+/// Abre la ventana en una carpeta con cosas, con el teclado en la lista.
+fn with_folder(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, Harness<'static>) {
+    let d = tempfile::tempdir().unwrap();
+    let docs = fs::canonicalize(d.path()).unwrap().join("Papeles");
+    for (p, text) in files {
+        fs::create_dir_all(docs.join(p).parent().unwrap()).unwrap();
+        fs::write(docs.join(p), text).unwrap();
+    }
+    let mut h = window(host(docs.parent().unwrap(), None));
+    until(&mut h, "¿En qué carpetas quieres buscar?", true);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Comma);
+    until(&mut h, "NUNCA INDEXAR", true);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Ruta de una carpeta").focus();
+    h.step();
+    type_in(&mut h, docs.to_str().unwrap());
+    h.key_press(Key::Enter);
+    until(&mut h, &format!("{} archivos", files.len()), true);
+    h.key_press(Key::Escape);
+    until(&mut h, &format!("Papeles ({})", files.len()), true);
+    h.get_by_label(&format!("Papeles ({})", files.len())).click();
+    h.step();
+    until(&mut h, "Modificado", true);
+    (d, docs, h)
+}
+
+/// Deja correr la ventana hasta que se cumpla.
+fn wait(h: &mut Harness<'_>, what: &str, f: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !f() {
+        assert!(start.elapsed() < Duration::from_secs(20), "esperando {what}\n{}", labels(h));
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    h.step();
+}
+
+#[test]
+fn ordenar_archivos() {
+    let ctrl = egui::Modifiers::COMMAND;
+    let (_d, docs, mut h) = with_folder(&[("a.txt", "uno"), ("b.txt", "dos"), ("Acme/a.txt", "tres")]);
+    let row = |h: &mut Harness<'_>, name: &str| {
+        until(h, name, true);
+        // El renglón dice también el tipo y la fecha.
+        let start = format!("{name},");
+        let found = h
+            .get_all_by_role(egui::accesskit::Role::ListItem)
+            .rfind(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(&start)));
+        found.unwrap().click();
+        h.step();
+        h.step();
+    };
+
+    // Carpeta nueva: el nombre propuesto está elegido y se escribe encima.
+    h.key_press_modifiers(ctrl | egui::Modifiers::SHIFT, Key::N);
+    until(&mut h, "Crear", true);
+    h.step();
+    type_in(&mut h, "Beta");
+    h.key_press(Key::Enter);
+    wait(&mut h, "la carpeta", || docs.join("Beta").is_dir());
+    until(&mut h, "2 carpetas · 2 archivos", true);
+
+    // Renombrar respeta la extensión.
+    row(&mut h, "b.txt");
+    h.key_press(Key::F2);
+    until(&mut h, "Renombrar", true);
+    h.step();
+    type_in(&mut h, "minuta");
+    h.key_press(Key::Enter);
+    wait(&mut h, "el nombre", || docs.join("minuta.txt").exists());
+    until(&mut h, "Ahora se llama «minuta.txt»", true);
+    h.key_press_modifiers(ctrl, Key::Z);
+    wait(&mut h, "deshacer", || docs.join("b.txt").exists());
+
+    // Copiar a donde ya hay uno igual pregunta antes.
+    row(&mut h, "a.txt");
+    h.event(egui::Event::Copy);
+    h.step();
+    until(&mut h, "Copiado: «a.txt»", true);
+    row(&mut h, "Acme");
+    h.key_press(Key::Enter);
+    until(&mut h, "0 carpetas · 1 archivo", true);
+    h.key_press_modifiers(ctrl, Key::V);
+    until(&mut h, "Ya hay algo con ese nombre", true);
+    assert_eq!(fs::read_to_string(docs.join("Acme/a.txt")).unwrap(), "tres");
+    // En su primer cuadro todavía no está centrada.
+    h.run_steps(5);
+    h.get_by_label("Conservar ambos").click();
+    wait(&mut h, "la copia", || docs.join("Acme/a (2).txt").exists());
+    until(&mut h, "0 carpetas · 2 archivos", true);
+
+    // Todo a la papelera, y de vuelta con el botón del aviso.
+    h.key_press_modifiers(ctrl, Key::A);
+    until(&mut h, "2 elegidos", true);
+    h.key_press(Key::Delete);
+    wait(&mut h, "la papelera", || fs::read_dir(docs.join("Acme")).unwrap().count() == 0);
+    until(&mut h, "Esta carpeta está vacía", true);
+    until(&mut h, "En la papelera: 2 elementos", true);
+    h.get_all_by_label("Deshacer").last().unwrap().click();
+    wait(&mut h, "traerlos", || docs.join("Acme/a.txt").exists() && docs.join("Acme/a (2).txt").exists());
+    assert_eq!(fs::read_to_string(docs.join("Acme/a.txt")).unwrap(), "tres");
+}
+
+#[test]
+fn mientras_se_escribe_las_teclas_son_del_texto() {
+    let (_d, docs, mut h) = with_folder(&[("renta.txt", "la renta"), ("otra.txt", "x")]);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::F);
+    h.step();
+    type_in(&mut h, "renta");
+    until(&mut h, "1 resultado", true);
+    h.key_press(Key::Delete);
+    h.event(egui::Event::Cut);
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(10));
+        h.step();
+    }
+    assert!(docs.join("renta.txt").exists());
+    assert_eq!(h.query_all_by_label_contains("papelera").count(), 0, "{}", labels(&h));
 }

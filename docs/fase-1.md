@@ -9,6 +9,8 @@ Medido el 2026-12-30 en un contenedor Linux de 4 núcleos, sin tarjeta gráfica,
   imágenes y HEIC, o del texto con lo buscado resaltado.
 - Navegación por carpetas, discos y unidades de IureDav, estén o no en el índice. Sin texto se ve la carpeta;
   al escribir se busca dentro de ella (fuera del índice, solo por nombre).
+- Carpeta nueva, renombrar, copiar, mover y enviar a la papelera, con deshacer. Pregunta si ya hay algo con ese
+  nombre, enseña el avance y se puede cancelar sin dejar nada a medias. Copia y pega con otras aplicaciones.
 - Reproductor de audio y video: MP4, MOV, MKV y WebM (H.264, HEVC, VP8, VP9, AV1); MP3, M4A, AAC, FLAC, OGG,
   Opus y WAV. Los AVI y otros formatos se abren con otro programa.
 - Lectura de cualquier archivo de texto, aunque no se conozca su extensión: se decide por el contenido. Código y

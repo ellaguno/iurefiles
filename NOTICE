@@ -12,6 +12,8 @@ licencias. craft-audio usa Symphonia (https://github.com/pdeljanov/Symphonia), b
 El código se colorea con syntect y las gramáticas que reúnen two-face y bat (MIT o Apache-2.0); cada gramática
 conserva la licencia de sus autores: https://codeberg.org/CosmicHarper/two-face.
 
+La Papelera de reciclaje de Windows se usa con trash (https://github.com/Byron/trash-rs), bajo MIT.
+
 La salida de sonido (crates/media) y la barra de título vienen de IureDesk
 (https://github.com/ellaguno/iuredesk) y iurefficient-ui.
 

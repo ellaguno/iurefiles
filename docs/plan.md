@@ -6,7 +6,7 @@ Estado: **fase 1 construida** (2026-12-30), falta el uso diario. Resultados en [
 ## 1. Qué es
 
 Una app de escritorio que encuentra cualquier archivo de tus carpetas por nombre, tipo, fecha,
-contenido, cliente, proyecto, contacto o etiqueta, **sin moverlo ni modificarlo**, y que recuerda
+contenido, cliente, proyecto, contacto o etiqueta, **sin que haya que moverlo**, y que recuerda
 con qué está relacionado.
 
 - **Funciona sola.** Sin cuenta ni red: carpetas, búsqueda, miniaturas, etiquetas, clientes y
@@ -17,8 +17,8 @@ con qué está relacionado.
 
 ### Qué no es
 
-- **Todavía** no copia, mueve, renombra ni borra. Ya se navega por carpetas, discos y unidades de
-  IureDav, y la meta es que se pueda dejar el administrador de archivos (§5.1).
+- No ordena ni cambia archivos por su cuenta. Crea, renombra, copia, mueve y envía a la papelera solo
+  cuando el usuario lo pide; la meta es que se pueda dejar el administrador de archivos (§5.1).
 - No sincroniza ni respalda.
 - No edita documentos.
 
@@ -166,14 +166,25 @@ El usuario debe poder dejar su navegador de archivos: aquí hace lo mismo y adem
 | Reproducir audio y video | Hecho |
 | Leer cualquier archivo de texto: código con colores, configuración, Markdown con formato; o avisar que es binario | Hecho |
 | Decir con qué aplicación se abre cada archivo, con su icono | Hecho en Linux; en Windows solo el nombre; falta macOS |
-| Crear carpeta, renombrar, copiar, mover y enviar a la papelera | **Por decidir** (§11, 8) |
-| Copiar y pegar con otras aplicaciones, arrastrar hacia afuera | Con lo anterior |
-| Pestañas, elegir varios, propiedades, «Abrir con…» | Después |
+| Crear carpeta, renombrar, copiar, mover y enviar a la papelera | Hecho; se puede deshacer |
+| Elegir varios; copiar y pegar con otras aplicaciones; soltar archivos en la ventana | Hecho; en GNOME con Wayland, hacia otras aplicaciones solo pasan las rutas |
+| Arrastrar hacia afuera o de una carpeta a otra, pestañas, propiedades, «Abrir con…» | Después |
 | Ver modelos 3D (STL, OBJ, 3MF, glTF) con Sculpta o Bob | Después; van en el proceso lector, como todo lo que abre archivos |
 
-Si se aceptan las operaciones, las reglas serían: solo a petición del usuario y nunca por el motor ni por
-MCP; borrar es siempre enviar a la papelera; no sobrescribir sin preguntar; deshacer la última, y los
-vínculos siguen al archivo porque IureFiles sabe a dónde fue.
+Reglas de lo que cambia archivos, todas en el crate `ops`:
+
+- **Solo a petición del usuario.** El motor, la línea de comandos y el futuro servidor MCP no dependen de ese
+  crate; una prueba lo comprueba.
+- **Nada se borra:** va a la papelera del sistema, también lo que se reemplaza y las copias que se deshacen.
+  Si el sistema no puede, se dice y el archivo se queda. En Linux, lo de una unidad de red va a la papelera
+  personal, para no dejar una carpeta `.Trash` en el servidor.
+- **Nada se sobrescribe sin preguntar:** juntar carpetas, reemplazar, conservar ambos u omitir.
+- **Nada queda a medias:** se copia con un nombre provisional y oculto, y al final toma el suyo. Entre discos,
+  el original se quita solo después de comprobar la copia.
+- **Todo se deshace** (Ctrl+Z), en orden, hasta 100 operaciones y mientras la ventana siga abierta. No se
+  guarda en disco: serían rutas fuera del índice cifrado.
+- **El índice sigue al archivo** sin volver a leerlo, y los vínculos harán lo mismo.
+- No se tocan los discos, la carpeta personal ni el índice de IureFiles.
 
 La barra lateral está hecha de secciones que se pliegan. Clientes, proyectos y tareas serán secciones más
 cuando lleguen las fases 2 y 3.
@@ -291,8 +302,8 @@ El índice concentra el texto de todos los documentos: es más delicado que cual
   permiso.
 - Extractores en proceso aparte y sin red. Tamaños, profundidad y tiempo acotados.
 - El reproductor también decodifica en procesos aparte, sellados igual que el lector.
-- La app nunca abre un archivo del usuario para escribir; una prueba automática lo comprueba con
-  huella y fecha antes y después de indexar.
+- Indexar, buscar y previsualizar nunca cambian un archivo. Lo único que puede hacerlo es el crate `ops`,
+  y solo la ventana lo usa (§5.1).
 
 ## 9. Fases
 
@@ -369,6 +380,6 @@ dice en audios y videos. Reproducirlos se adelantó a la fase 1.
 | 5 | Recurso único de referencias externas en el servidor | Sí, antes de construir `email-links` |
 | 6 | Sistema inicial | Linux, como IureDesk |
 | 7 | Búsqueda por MCP: en la fase 2 o antes | Fase 2: necesita el cifrado y los ajustes por carpeta de la fase 1 |
-| 8 | Que IureFiles pueda renombrar, copiar, mover y enviar a la papelera | Sí, con las reglas de §5.1: sin eso no reemplaza al administrador de archivos |
+| 8 | Que IureFiles pueda renombrar, copiar, mover y enviar a la papelera | **Aceptada y hecha**, con las reglas de §5.1 |
 
 La fase 0 solo necesita la decisión 1 y una carpeta de prueba.

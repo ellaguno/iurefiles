@@ -22,6 +22,7 @@ unimplemented = "deny"
 unreachable = "deny"
 
 [workspace.dependencies]
+iurefiles-ops = { path = "crates/ops" }
 iurefiles-media = { path = "crates/media" }
 iurefiles-model = { path = "crates/model" }
 iurefiles-scan = { path = "crates/scan" }
@@ -39,6 +40,8 @@ iurefficient-ui = { git = "https://github.com/ellaguno/iurefficient-ui", rev = "
 keyring = { version = "3", default-features = false }
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "wayland"] }
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+# Copiar y pegar archivos con otras aplicaciones. El mismo que usa egui para el texto.
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 aes = "0.8"
 getrandom = "0.2"
 hmac = "0.12"
@@ -68,6 +71,9 @@ two-face = { version = "0.5", default-features = false, features = ["syntect-fan
 # Iconos de aplicaciones de Linux.
 resvg = { version = "0.48", default-features = false }
 windows-registry = "0.6"
+# La papelera. En Linux es propia (crates/ops), sin dependencias.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
 quick-xml = "0.43"
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 # Mismas versiones mayores que IureDesk (redb, no SQLite; tantivy sin zstd, que es C).

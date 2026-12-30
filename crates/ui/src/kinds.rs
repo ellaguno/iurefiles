@@ -1,13 +1,14 @@
 //! Iconos de cada tipo de archivo y colores que comparten las vistas.
 
-use egui::{Color32, Painter, Rect, Shape, Stroke, pos2, vec2};
-use iurefficient_ui::theme::blend;
+use egui::{Atom, Button, Color32, IdSalt, Painter, Rect, Response, Shape, Stroke, Ui, pos2, vec2};
+use iurefficient_ui::theme::{self, blend};
 use iurefficient_ui::tokens::Palette;
 use iurefficient_ui::{Icon, icons};
 use iurefiles_engine::Row;
 use iurefiles_model::Kind;
 
 use crate::apps::Apps;
+use crate::commands::Cmd;
 
 fn icon(k: Kind) -> Icon {
     match k {
@@ -49,6 +50,73 @@ pub fn paint(p: &Painter, r: Rect, k: Kind, ink: Color32, accent: Color32) {
         }
         _ => icons::paint(p, r, icon(k), ink, accent),
     }
+}
+
+/// El icono de un comando. Los de copiar, cortar, pegar y carpeta nueva tampoco están en la suite.
+pub fn paint_cmd(p: &Painter, r: Rect, cmd: Cmd, ink: Color32, accent: Color32) {
+    let u = r.width().min(r.height()) / 24.0;
+    let at = |x: f32, y: f32| r.center() + vec2((x - 12.0) * u, (y - 12.0) * u);
+    let (s, sa) = (Stroke::new((1.6 * u).max(1.0), ink), Stroke::new((1.8 * u).max(1.0), accent));
+    let line = |pts: &[(f32, f32)], s: Stroke| {
+        p.add(Shape::line(pts.iter().map(|&(x, y)| at(x, y)).collect(), s));
+    };
+    let sheet = |a: (f32, f32), b: (f32, f32), s: Stroke| {
+        p.rect_stroke(Rect::from_two_pos(at(a.0, a.1), at(b.0, b.1)), 2.0 * u, s, egui::StrokeKind::Middle);
+    };
+    match cmd {
+        Cmd::NewFolder => {
+            line(&[(12.0, 19.0), (3.0, 19.0), (3.0, 5.0), (9.0, 5.0), (11.0, 7.5), (21.0, 7.5), (21.0, 12.0)], s);
+            line(&[(18.0, 15.0), (18.0, 22.0)], sa);
+            line(&[(14.5, 18.5), (21.5, 18.5)], sa);
+        }
+        Cmd::Copy => {
+            line(&[(6.0, 16.0), (4.0, 16.0), (4.0, 3.0), (15.0, 3.0), (15.0, 5.0)], s);
+            sheet((9.0, 8.0), (20.0, 21.0), sa);
+        }
+        Cmd::Cut => {
+            line(&[(6.0, 3.0), (15.5, 16.0)], s);
+            line(&[(18.0, 3.0), (8.5, 16.0)], s);
+            p.circle_stroke(at(6.5, 18.5), 2.8 * u, sa);
+            p.circle_stroke(at(17.5, 18.5), 2.8 * u, sa);
+        }
+        Cmd::Paste => {
+            sheet((5.0, 5.0), (19.0, 21.0), s);
+            p.rect_filled(Rect::from_two_pos(at(8.5, 2.5), at(15.5, 7.0)), 1.5 * u, accent);
+            line(&[(8.5, 12.0), (15.5, 12.0)], s);
+            line(&[(8.5, 16.0), (13.5, 16.0)], s);
+        }
+        _ => icons::paint(p, r, cmd.icon(), ink, accent),
+    }
+}
+
+/// Un renglón de menú, con su atajo.
+pub fn menu_item(ui: &mut Ui, cmd: Cmd) -> Response {
+    let id = IdSalt::new("icono");
+    let mut b = Button::new((Atom::custom(id, vec2(16.0, 16.0)), cmd.label()));
+    let keys = cmd.shortcut().map(|s| ui.ctx().format_shortcut(&s));
+    if let Some(k) = keys.or_else(|| (cmd == Cmd::Open).then(|| "Enter".into())) {
+        b = b.shortcut_text(k);
+    }
+    let out = b.atom_ui(ui);
+    if let Some(r) = out.rect(id) {
+        let c = theme::colors(ui);
+        paint_cmd(ui.painter(), r, cmd, c.text, c.accent);
+    }
+    out.response
+}
+
+/// Un botón con solo el icono.
+pub fn cmd_button(ui: &mut Ui, cmd: Cmd) -> Response {
+    let id = IdSalt::new("icono");
+    let side = theme::density(ui.ctx()).icon_size();
+    let out = Button::new(Atom::custom(id, vec2(side, side))).frame_when_inactive(false).atom_ui(ui);
+    if let Some(r) = out.rect(id) {
+        let c = crate::pane::colors(ui);
+        paint_cmd(ui.painter(), r, cmd, c.text, c.accent);
+    }
+    let tip = cmd.tip(ui.ctx());
+    out.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip.clone()));
+    out.response.on_hover_text(tip)
 }
 
 /// El icono de un renglón: el de su tipo, o una carpeta.

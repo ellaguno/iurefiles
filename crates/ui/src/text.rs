@@ -61,6 +61,12 @@ pub fn files(n: u64) -> String {
     format!("{} {}", count(n), if one { pick("file", "archivo") } else { pick("files", "archivos") })
 }
 
+/// «2 carpetas · 3 archivos».
+pub fn contents(dirs: u64, n: u64) -> String {
+    let folders = if dirs == 1 { pick("folder", "carpeta") } else { pick("folders", "carpetas") };
+    format!("{} {folders} · {}", count(dirs), files(n))
+}
+
 pub fn size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1000 {
@@ -100,6 +106,16 @@ pub fn full_date(millis: i64) -> String {
     DateTime::from_timestamp_millis(millis)
         .map(|d| d.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
+}
+
+/// Con puntos en medio si pasa de `max` letras: el final trae la extensión.
+pub fn shortened(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        return s.to_string();
+    }
+    let half = max / 2;
+    s.chars().take(half).chain(['…']).chain(s.chars().skip(n - half)).collect()
 }
 
 /// La ruta con `~` en lugar de la carpeta personal.

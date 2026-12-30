@@ -49,6 +49,10 @@ pub enum Command {
     Exclude(Vec<String>),
     Pause(bool),
     SpareBattery(bool),
+    /// Esto cambió de lugar o de nombre: de dónde a dónde.
+    Moved(Vec<(PathBuf, PathBuf)>),
+    /// Esto se envió a la papelera: que ya no aparezca, sin esperar al repaso.
+    Gone(Vec<PathBuf>),
     /// Repasar todo ahora.
     Rescan,
 }
@@ -311,6 +315,18 @@ impl Indexer {
                 self.set_config(|c| c.exclude = v);
                 self.purge = true;
                 self.rescan();
+            }
+            Msg::Do(Command::Moved(v)) => {
+                let c = self.config();
+                let own = self.own.clone();
+                let r = self
+                    .known
+                    .moved(&self.store, &v, |p| c.sources.iter().any(|s| p.starts_with(s)) && !p.starts_with(&own));
+                self.changed(r.map(|_| ()));
+            }
+            Msg::Do(Command::Gone(v)) => {
+                let r = self.known.gone(&self.store, &v);
+                self.changed(r);
             }
             Msg::Do(Command::Rescan) => self.rescan(),
             Msg::Do(Command::Pause(v)) => self.set_config(|c| c.paused = v),

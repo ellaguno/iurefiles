@@ -5,6 +5,7 @@ use iurefficient_ui::list::ListState;
 use iurefficient_ui::theme;
 use iurefiles_engine::{Previews, Row};
 
+use crate::clip::Clip;
 use crate::kinds;
 use crate::thumbs::Thumbs;
 
@@ -25,6 +26,7 @@ pub fn show(
     thumbs: &mut Thumbs,
     apps: &mut crate::apps::Apps,
     previews: &Previews,
+    clip: &Clip,
 ) -> Action {
     let c = theme::colors(ui);
     let mut act = Action::default();
@@ -33,6 +35,7 @@ pub fn show(
     let lines = rows.len().div_ceil(cols);
     let body = ui.scope_id().with("miniaturas");
     let before = list.selection.cursor();
+    let key_of = |i: usize| rows.get(i).map_or(0, |r| r.rec.id);
     if ui.memory(|m| m.has_focus(body)) {
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
@@ -40,13 +43,16 @@ pub fn show(
                 egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: false },
             );
         });
-        let step = |k| ui.input_mut(|i| i.count_and_consume_key(Modifiers::NONE, k)) as isize;
+        // Con Mayús, la selección se extiende.
+        let shift = ui.input(|i| i.modifiers.shift);
+        let mods = if shift { Modifiers::SHIFT } else { Modifiers::NONE };
+        let step = |k| ui.input_mut(|i| i.count_and_consume_key(mods, k)) as isize;
         let wide = isize::try_from(cols).unwrap_or(1);
         let by = step(Key::ArrowRight) - step(Key::ArrowLeft) + wide * (step(Key::ArrowDown) - step(Key::ArrowUp));
         if by != 0 {
             let to = before.map_or(0, |b| b.saturating_add_signed(by).min(rows.len().saturating_sub(1)));
-            if let Some(r) = rows.get(to) {
-                list.selection.select_only(to, r.rec.id);
+            if to < rows.len() {
+                list.selection.move_to(to, shift, false, &key_of);
             }
         }
         act.open |= ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
@@ -70,13 +76,23 @@ pub fn show(
         let area = Rect::from_min_size(ui.max_rect().min + vec2(0.0, view.min.y), view.size());
         let resp = ui.interact(area, body, Sense::click());
         let at = |p: egui::Pos2| (first..last).find(|i| place(*i).contains(p));
-        if let Some(i) = resp.interact_pointer_pos().filter(|_| resp.clicked() || resp.secondary_clicked()).and_then(at)
-            && let Some(r) = rows.get(i)
-        {
+        let clicked = resp.clicked() || resp.secondary_clicked();
+        if let Some(p) = resp.interact_pointer_pos().filter(|_| clicked) {
             resp.request_focus();
-            list.selection.select_only(i, r.rec.id);
-            ui.data_mut(|d| d.insert_temp(body, i));
-            act.open |= resp.double_clicked();
+            match at(p) {
+                // El menú es de todo lo elegido, si se pidió sobre algo elegido.
+                Some(i) if resp.secondary_clicked() => {
+                    if !list.selection.is_selected(key_of(i)) {
+                        list.selection.select_only(i, key_of(i));
+                    }
+                }
+                Some(i) => {
+                    list.selection.click(i, ui.input(|i| i.modifiers), &key_of);
+                    ui.data_mut(|d| d.insert_temp(body, i));
+                    act.open |= resp.double_clicked();
+                }
+                None => list.selection.clear(),
+            }
         }
         let hover = resp.hover_pos().and_then(at);
         for i in first..last {
@@ -114,12 +130,13 @@ pub fn show(
                 }
             }
             let name = r.name();
-            let mut job = egui::text::LayoutJob::simple(name.into(), theme::small_font(ui.ctx()), c.text, SIDE - 8.0);
+            let ink = if clip.is_cut(&r.path) { c.text_muted } else { c.text };
+            let mut job = egui::text::LayoutJob::simple(name.into(), theme::small_font(ui.ctx()), ink, SIDE - 8.0);
             job.wrap.max_rows = 2;
             job.wrap.break_anywhere = true;
             job.halign = egui::Align::Center;
             let g = p.layout_job(job);
-            p.galley(pos2(rect.center().x, pic.bottom() + 6.0), g, c.text);
+            p.galley(pos2(rect.center().x, pic.bottom() + 6.0), g, ink);
             let a = ui.interact(rect, body.with(i), Sense::hover());
             a.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, name));
         }

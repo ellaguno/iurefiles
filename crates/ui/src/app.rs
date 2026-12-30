@@ -23,16 +23,19 @@ use iurefiles_engine::{
 };
 use iurefiles_media::Launch;
 use iurefiles_model::Kind;
+use iurefiles_ops::{Guard, Ops, Trash};
 use iurefiles_store::{Marks, Search, Sort, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::apps::Apps;
+use crate::clip::Clip;
 use crate::commands::{self, Cmd};
 use crate::pane::{self, Rgb};
 use crate::preview::Preview;
 use crate::settings::SettingsPage;
 use crate::sidebar::Known;
 use crate::thumbs::Thumbs;
+use crate::work::{Dialog, buttons, modal};
 use crate::{desktop, header, kinds, text};
 
 /// Resultados que se listan; el total sí se cuenta completo.
@@ -54,10 +57,21 @@ pub struct Core {
     pub store: Arc<Store>,
     /// Cómo arrancar el reproductor.
     pub media: Launch,
+    /// Lo único que cambia archivos.
+    pub ops: Ops,
 }
 
 impl Core {
-    pub fn start(store: Store, own: &Path, read: ReadOptions, media: Launch, wake: Wake) -> std::io::Result<Self> {
+    pub fn start(
+        store: Store,
+        own: &Path,
+        read: ReadOptions,
+        media: Launch,
+        trash: Trash,
+        wake: Wake,
+    ) -> std::io::Result<Self> {
+        let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
+        let ops = Ops::start(Guard { own: Some(own.to_path_buf()), home }, trash, Arc::clone(&wake))?;
         let store = Arc::new(store);
         let worker = read.worker.clone();
         let op = Options { read, own: own.to_path_buf(), watch: true };
@@ -67,6 +81,7 @@ impl Core {
             previews: Previews::start(Arc::clone(&store), worker, wake)?,
             store,
             media,
+            ops,
         })
     }
 }
@@ -388,19 +403,27 @@ pub(crate) struct Main {
     pub under: Option<PathBuf>,
     pub back: Vec<Option<PathBuf>>,
     pub fwd: Vec<Option<PathBuf>>,
-    /// Ruta por elegir cuando aparezca en la lista.
-    select: Option<String>,
+    /// Rutas por elegir cuando aparezcan en la lista.
+    pub select: Vec<String>,
+    /// Si lo elegido desaparece, se elige lo que quede en su renglón.
+    pub keep_place: Option<usize>,
+    pub clip: Clip,
+    pub dialog: Option<Dialog>,
+    /// Quién recibe el teclado en la lista.
+    list_id: Option<egui::Id>,
+    /// Avisos con «Deshacer», y qué deshace cada uno.
+    pub undo_toasts: HashMap<u64, u64>,
     pub known: Known,
     chrome: Option<WindowChrome>,
     sort: Sort,
     /// Lo último que se pidió, con qué versión del índice y cuándo.
     asked: Option<(Search, u64, Instant)>,
     /// La carpeta que se está leyendo o ya se leyó, igual.
-    looked: Option<(Look, u64, Instant)>,
-    reading: Option<Receiver<Result<Listing, String>>>,
+    pub looked: Option<(Look, u64, Instant)>,
+    pub reading: Option<Receiver<Result<Listing, String>>>,
     found: Option<Found>,
     error: Option<String>,
-    list: ListState,
+    pub list: ListState,
     columns: Vec<Column>,
     /// Las de una carpeta: el tipo en lugar de la ruta.
     look_columns: Vec<Column>,
@@ -460,7 +483,12 @@ impl Main {
             under: None,
             back: Vec::new(),
             fwd: Vec::new(),
-            select: None,
+            select: Vec::new(),
+            keep_place: None,
+            clip: Clip::new(),
+            dialog: None,
+            list_id: None,
+            undo_toasts: HashMap::new(),
             known: Known::new(),
             chrome,
             sort: Sort::Best,
@@ -491,7 +519,8 @@ impl Main {
         let ctx = ui.ctx().clone();
         let status = self.core.engine.status();
         self.receive(&ctx);
-        let modal = self.confirm.is_some() || self.palette.is_open();
+        self.receive_work();
+        let modal = self.confirm.is_some() || self.dialog.is_some() || self.palette.is_open();
         if !modal {
             self.shortcuts(&ctx);
         }
@@ -549,8 +578,12 @@ impl Main {
         if let Some(c) = self.palette.show(&ctx, &items).as_deref().and_then(Cmd::from_id) {
             self.run(&ctx, c);
         }
+        self.focus_list(&ctx, modal);
         self.confirm_ui(&ctx);
-        self.toasts.show(&ctx);
+        self.dialog_ui(&ctx);
+        if let Some(op) = self.toasts.show(&ctx).and_then(|t| self.undo_toasts.remove(&t)) {
+            self.core.ops.undo(Some(op));
+        }
         if self.prefs != self.saved {
             self.prefs.apply(&ctx, Some(&self.saved));
             if self.prefs.lang != self.saved.lang {
@@ -562,6 +595,14 @@ impl Main {
             self.save_prefs();
             self.saved = self.prefs.clone();
             ctx.request_repaint();
+        }
+    }
+
+    /// Si nada tiene el teclado, las flechas y Mayús son de la lista.
+    fn focus_list(&self, ctx: &Context, modal: bool) {
+        let free = !modal && self.page == Page::Search && ctx.memory(|m| m.focused().is_none());
+        if let Some(id) = self.list_id.filter(|_| free && !ctx.any_popup_open()) {
+            ctx.memory_mut(|m| m.request_focus(id));
         }
     }
 
@@ -641,30 +682,49 @@ impl Main {
 
     fn found(&mut self, f: Found) {
         let same = self.found.as_ref().is_some_and(|o| o.search == f.search && o.look == f.look);
+        let made = !self.select.is_empty();
         self.error = None;
+        let select = std::mem::take(&mut self.select);
+        let ids = |f: &Found| f.rows.iter().map(|r| r.rec.id).collect::<Vec<_>>();
+        if select.is_empty() && same && self.found.as_ref().is_some_and(|o| ids(o) == ids(&f)) {
+            // Los mismos renglones: lo elegido se queda como está.
+            self.snippets.retain(|_, s| s.is_some());
+            self.found = Some(f);
+            return;
+        }
         // Por su ruta: el identificador cambia cuando un archivo entra al índice.
-        let keep = self.current().filter(|_| same).map(|r| r.path.clone());
-        let keep = self.select.take().or(keep);
-        let at = keep.and_then(|k| f.rows.iter().position(|r| r.path == k));
+        let main = self.current().map(|r| r.path.clone());
+        let mut keep: Vec<String> = if same { self.chosen_paths() } else { Vec::new() };
+        if !select.is_empty() {
+            keep = select;
+        } else if let Some(m) = main {
+            // El del cursor al final, para que siga siéndolo.
+            keep.sort_by_key(|p| *p == m);
+        }
+        let mut at: Vec<usize> = if keep.len() == 1 {
+            f.rows.iter().position(|r| r.path == keep[0]).into_iter().collect()
+        } else {
+            let place: HashMap<&str, usize> = f.rows.iter().enumerate().map(|(i, r)| (r.path.as_str(), i)).collect();
+            keep.iter().filter_map(|p| place.get(p.as_str()).copied()).collect()
+        };
+        if let Some(i) = self.keep_place.take_if(|_| at.is_empty() && same) {
+            at.extend(f.rows.len().checked_sub(1).map(|last| i.min(last)));
+        }
         // Un fragmento sin nada se vuelve a pedir: quizá su contenido se acaba de leer.
         self.snippets.retain(|_, s| same && s.is_some());
         // También si antes no había nada: los resultados pueden llegar mientras se sigue indexando.
         let none = !same || self.list.selection.is_empty();
         let first = (none && !f.search.text.trim().is_empty()).then_some(0);
         // Al escribir, el primero queda listo para abrirse con Enter.
-        match at.or(first).and_then(|i| Some((i, f.rows.get(i)?))) {
-            Some((i, r)) => {
-                self.list.selection.select_only(i, r.rec.id);
-                if !same {
-                    self.list.scroll_to(i);
-                }
-            }
-            None => {
-                self.list.selection.clear();
-                if !same {
-                    self.list.scroll_to(0);
-                }
-            }
+        at.extend(first.filter(|_| at.is_empty() && !f.rows.is_empty()));
+        let key = |i: usize| f.rows.get(i).map_or(0, |r| r.rec.id);
+        self.list.selection.clear();
+        for (n, i) in at.iter().enumerate() {
+            let mods = if n == 0 { Modifiers::NONE } else { Modifiers::COMMAND };
+            self.list.selection.click(*i, mods, &key);
+        }
+        if !same || made {
+            self.list.scroll_to(at.last().copied().unwrap_or(0));
         }
         self.found = Some(f);
     }
@@ -761,10 +821,39 @@ impl Main {
     }
 
     /// El archivo elegido.
-    fn current(&self) -> Option<&Row> {
-        self.list.selection.cursor()?;
-        let key = self.list.selection.keys().next()?;
-        self.found.as_ref()?.rows.iter().find(|r| r.rec.id == key)
+    pub fn current(&self) -> Option<&Row> {
+        let rows = &self.found.as_ref()?.rows;
+        let s = &self.list.selection;
+        // Entre varios, el último que se tocó.
+        if let Some(r) = rows.get(s.cursor()?).filter(|r| s.is_selected(r.rec.id)) {
+            return Some(r);
+        }
+        let key = s.keys().next()?;
+        rows.iter().find(|r| r.rec.id == key)
+    }
+
+    /// Las rutas de todo lo elegido, en el orden de la lista.
+    fn chosen_paths(&self) -> Vec<String> {
+        let rows = self.found.iter().flat_map(|f| &f.rows);
+        rows.filter(|r| self.list.selection.is_selected(r.rec.id)).map(|r| r.path.clone()).collect()
+    }
+
+    pub fn chosen(&self) -> Vec<PathBuf> {
+        self.chosen_paths().into_iter().map(PathBuf::from).collect()
+    }
+
+    /// El renglón de arriba de lo elegido.
+    pub fn first_chosen(&self) -> Option<usize> {
+        self.found.as_ref()?.rows.iter().position(|r| self.list.selection.is_selected(r.rec.id))
+    }
+
+    /// ¿Está a la vista en la lista?
+    pub fn is_shown(&self, p: &Path) -> bool {
+        self.found.iter().flat_map(|f| &f.rows).any(|r| Path::new(&r.path) == p)
+    }
+
+    pub fn on_settings(&self) -> bool {
+        self.page == Page::Settings
     }
 
     fn move_by(&mut self, step: isize) {
@@ -791,7 +880,13 @@ impl Main {
         {
             self.run(ctx, Cmd::Up);
         }
+        // En la búsqueda vacía no hay texto que cambiar: la tecla es para los archivos.
+        let typing = self.page != Page::Search || ctx.text_edit_focused() && !self.text.is_empty();
+        self.clip_keys(ctx, typing);
         for c in Cmd::ALL {
+            if typing && c.is_text_key() {
+                continue;
+            }
             if c.shortcut().is_some_and(|s| ctx.input_mut(|i| i.consume_shortcut(&s))) {
                 self.run(ctx, c);
             }
@@ -817,17 +912,33 @@ impl Main {
                 std::thread::spawn(move || desktop::reveal(&p));
             }
             (Cmd::CopyPath, Some(p)) => {
-                ctx.copy_text(p.to_string_lossy().into_owned());
-                self.toasts.push(Severity::Success, pick("Path copied", "Ruta copiada"), None, 2.5);
+                let all = self.chosen_paths();
+                let one = all.len() < 2;
+                ctx.copy_text(if one { p.to_string_lossy().into_owned() } else { all.join("\n") });
+                let msg =
+                    if one { pick("Path copied", "Ruta copiada") } else { pick("Paths copied", "Rutas copiadas") };
+                self.toasts.push(Severity::Success, msg, None, 2.5);
             }
             (Cmd::OnlyThisFolder, Some(p)) => self.go(p.parent().map(Path::to_path_buf)),
             (Cmd::GoToFolder, Some(p)) => {
                 self.text.clear();
                 self.kind = None;
-                self.select = Some(p.to_string_lossy().into_owned());
+                self.select = vec![p.to_string_lossy().into_owned()];
                 self.go(p.parent().map(Path::to_path_buf));
             }
             (Cmd::Open | Cmd::Reveal | Cmd::CopyPath | Cmd::OnlyThisFolder | Cmd::GoToFolder, None) => {}
+            (Cmd::NewFolder, _) => self.ask_new_folder(),
+            (Cmd::Rename, _) => self.ask_rename(),
+            (Cmd::Copy, _) => self.copy_chosen(ctx, false),
+            (Cmd::Cut, _) => self.copy_chosen(ctx, true),
+            (Cmd::Paste, _) => self.paste_from_menu(ctx),
+            (Cmd::Trash, _) => self.trash_chosen(),
+            (Cmd::Undo, _) => self.core.ops.undo(None),
+            (Cmd::SelectAll, _) => {
+                if let Some(f) = &self.found {
+                    self.list.selection.select_all(f.rows.len(), &|i| f.rows.get(i).map_or(0, |r| r.rec.id));
+                }
+            }
             (Cmd::IndexHere, p) => {
                 if let Some(d) = p.filter(|_| dir).or_else(|| self.under.clone()) {
                     self.add_folder(&d);
@@ -847,7 +958,7 @@ impl Main {
             }
             (Cmd::Up, _) => {
                 if let Some(u) = self.under.clone().filter(|_| self.can_go_up()) {
-                    self.select = Some(u.to_string_lossy().into_owned());
+                    self.select = vec![u.to_string_lossy().into_owned()];
                     self.go(u.parent().map(Path::to_path_buf));
                 }
             }
@@ -906,14 +1017,6 @@ impl Main {
                 };
                 self.toasts.push(Severity::Warning, msg, None, 5.0);
             }
-        }
-    }
-
-    /// Carpetas arrastradas a la ventana.
-    fn dropped(&mut self, ctx: &Context) {
-        let dirs: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        for d in dirs {
-            self.add_folder(&d);
         }
     }
 
@@ -1032,9 +1135,8 @@ impl Main {
         let shown = self.found.as_ref().filter(|_| self.page == Page::Search).map(|f| {
             if f.look.is_some() {
                 let dirs = f.rows.iter().filter(|r| r.dir).count();
-                let folders = if dirs == 1 { pick("folder", "carpeta") } else { pick("folders", "carpetas") };
                 let n = (f.rows.len() - dirs) as u64;
-                return small(format!("{} {folders} · {}", text::count(dirs as u64), text::files(n)));
+                return small(text::contents(dirs as u64, n));
             }
             let n = text::count(f.total as u64);
             let what = if f.total == 1 { pick("result", "resultado") } else { pick("results", "resultados") };
@@ -1046,8 +1148,11 @@ impl Main {
             small(format!("{n} {what}{some} · {:.0} ms", f.took.as_secs_f64() * 1000.0))
         });
         ui.horizontal(|ui| {
-            ui.label(left);
-            if s.pending > 0 {
+            let busy = self.progress_ui(ui);
+            if !busy {
+                ui.label(left);
+            }
+            if s.pending > 0 && !busy {
                 let on = s.paused == Some(Pause::User);
                 if ui.small_button(if on { pick("Resume", "Continuar") } else { pick("Pause", "Pausar") }).clicked() {
                     self.core.engine.send(Command::Pause(!on));
@@ -1083,8 +1188,8 @@ impl Main {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(pick(
-                    "Your files stay where they are and are never modified. The index is encrypted and does not leave this computer.",
-                    "Tus archivos se quedan donde están y nunca se modifican. El índice se guarda cifrado y no sale de este equipo.",
+                    "Your files stay where they are; they only change when you ask for it. The index is encrypted and does not leave this computer.",
+                    "Tus archivos se quedan donde están; solo cambian cuando tú lo pides. El índice se guarda cifrado y no sale de este equipo.",
                 ))
                 .color(c.text_muted),
             );
@@ -1114,8 +1219,16 @@ impl Main {
         }
         let Some(found) = self.found.take() else { return };
         if found.rows.is_empty() && found.look.is_some() && self.text.trim().is_empty() && self.kind.is_none() {
-            EmptyState::new(Icon::Folder, pick("This folder is empty", "Esta carpeta está vacía")).show(ui);
+            let r =
+                ui.interact(ui.available_rect_before_wrap(), egui::Id::unique("carpeta-vacia"), egui::Sense::click());
+            let title = pick("This folder is empty", "Esta carpeta está vacía");
+            let make = EmptyState::new(Icon::Folder, title).action(Cmd::NewFolder.label()).show(ui);
             self.found = Some(found);
+            self.list.selection.clear();
+            self.after(ui, false, Some(r));
+            if make {
+                self.pending = Some(Cmd::NewFolder);
+            }
             return;
         }
         if found.rows.is_empty() {
@@ -1149,6 +1262,7 @@ impl Main {
                     &mut self.thumbs,
                     &mut self.apps,
                     &self.core.previews,
+                    &self.clip,
                 );
                 self.note_dir(&found.rows);
                 self.after(ui, act.open, act.menu);
@@ -1168,7 +1282,7 @@ impl Main {
         let ctx = ui.ctx().clone();
         let looking = found.look.is_some();
         let columns = if looking { &mut self.look_columns } else { &mut self.columns };
-        let (snippets, finder, apps) = (&mut self.snippets, &self.core.finder, &mut self.apps);
+        let (snippets, finder, apps, clip) = (&mut self.snippets, &self.core.finder, &mut self.apps, &self.clip);
         let rows = &found.rows;
         let out = ListView::new("resultados", columns, rows.len())
             .row_height(row_h)
@@ -1211,6 +1325,8 @@ impl Main {
                             row.painter().with_clip_rect(below).galley(below.min, g, c.text_muted);
                             row.describe(s);
                         }
+                        // Lo cortado se ve apagado hasta que se pega.
+                        None if clip.is_cut(&r.path) => row.text_muted(COL_NAME, name),
                         None => row.text(COL_NAME, name),
                     }
                     let folder = match (looking, r.dir) {
@@ -1241,13 +1357,18 @@ impl Main {
                 (_, false) => Sort::Largest,
             };
         }
+        if out.response.secondary_clicked() && out.context.is_none() {
+            // En lo vacío, el menú es de la carpeta.
+            self.list.selection.clear();
+        }
         self.note_dir(rows);
         self.after(ui, out.activated.is_some(), Some(out.response));
     }
 
     /// El menú cambia si lo elegido es una carpeta.
     fn note_dir(&mut self, rows: &[Row]) {
-        let key = self.list.selection.keys().next();
+        let s = &self.list.selection;
+        let key = s.keys().next().filter(|_| s.len() == 1);
         self.menu_on_dir = key.is_some_and(|k| rows.iter().any(|r| r.rec.id == k && r.dir));
     }
 
@@ -1255,23 +1376,37 @@ impl Main {
     /// fuera de `self`, así que el comando se ejecuta en el cuadro siguiente si los necesita.
     fn after(&mut self, ui: &Ui, open: bool, menu: Option<egui::Response>) {
         let mut cmd = open.then_some(Cmd::Open);
+        self.list_id = menu.as_ref().map(|r| r.id);
         if let Some(r) = menu {
             let looking = self.look(&self.core.engine.status()).is_some();
-            let dir = self.menu_on_dir;
+            let (dir, n, here) = (self.menu_on_dir, self.list.selection.len(), self.under.is_some());
             r.context_menu(|ui| {
-                let all = [Cmd::Open, Cmd::Reveal, Cmd::CopyPath, Cmd::GoToFolder, Cmd::OnlyThisFolder, Cmd::IndexHere];
-                for c in all {
-                    let fits = match c {
-                        Cmd::GoToFolder | Cmd::OnlyThisFolder => !looking,
+                let groups: [&[Cmd]; 4] = [
+                    &[Cmd::Open, Cmd::Reveal, Cmd::GoToFolder, Cmd::OnlyThisFolder],
+                    &[Cmd::Cut, Cmd::Copy, Cmd::Paste, Cmd::CopyPath],
+                    &[Cmd::Rename, Cmd::Trash],
+                    &[Cmd::NewFolder, Cmd::SelectAll, Cmd::Undo, Cmd::IndexHere],
+                ];
+                let mut any = false;
+                for g in groups {
+                    let fits = |c: &Cmd| match c {
+                        Cmd::GoToFolder | Cmd::OnlyThisFolder => n == 1 && !looking,
+                        Cmd::Open | Cmd::Reveal | Cmd::Rename => n == 1,
+                        Cmd::Paste | Cmd::NewFolder => here,
                         Cmd::IndexHere => dir,
-                        _ => true,
+                        Cmd::SelectAll | Cmd::Undo => n == 0,
+                        c => n > 0 || !c.needs_file(),
                     };
-                    if !fits {
-                        continue;
-                    }
-                    if icons::menu_item(ui, Some(c.icon()), c.label()).clicked() {
-                        cmd = Some(c);
-                        ui.close();
+                    let mut first = true;
+                    for c in g.iter().copied().filter(fits) {
+                        if std::mem::take(&mut first) && any {
+                            ui.separator();
+                        }
+                        any = true;
+                        if kinds::menu_item(ui, c).clicked() {
+                            cmd = Some(c);
+                            ui.close();
+                        }
                     }
                 }
             });
@@ -1283,6 +1418,20 @@ impl Main {
     }
 
     fn preview_ui(&mut self, ui: &mut Ui) {
+        let n = self.list.selection.len();
+        if n > 1 {
+            let rows = self.found.iter().flat_map(|f| &f.rows).filter(|r| self.list.selection.is_selected(r.rec.id));
+            let (mut dirs, mut bytes) = (0u64, 0);
+            for r in rows {
+                dirs += u64::from(r.dir);
+                bytes += r.rec.size;
+            }
+            // Lo que pesa una carpeta no se sabe sin recorrerla.
+            let body = if dirs == 0 { text::size(bytes) } else { text::contents(dirs, n as u64 - dirs) };
+            let title = format!("{} {}", text::count(n as u64), pick("selected", "elegidos"));
+            EmptyState::new(Icon::Check, &title).body(&body).show(ui);
+            return;
+        }
         let Some(row) = self.current().cloned() else {
             EmptyState::new(Icon::Eye, pick("Choose a file to see it here", "Elige un archivo para verlo aquí"))
                 .show(ui);
@@ -1327,13 +1476,12 @@ impl Main {
             ),
         };
         let (mut accept, mut cancel) = (false, false);
-        let r = egui::Modal::new(egui::Id::unique("confirmar")).show(ctx, |ui| {
-            ui.set_width(380.0);
+        let closed = modal(ctx, "confirmar", 380.0, |ui| {
             ui.heading(title);
             ui.add_space(6.0);
             ui.label(body);
             ui.add_space(12.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            buttons(ui, |ui| {
                 let danger = theme::colors(ui).danger;
                 accept = ui.button(RichText::new(yes).color(danger)).clicked();
                 cancel = ui.button(pick("Cancel", "Cancelar")).clicked();
@@ -1350,7 +1498,7 @@ impl Main {
                 Some(Confirm::Wipe) => self.wipe = true,
                 None => {}
             }
-        } else if cancel || r.should_close() {
+        } else if cancel || closed {
             self.confirm = None;
         }
     }

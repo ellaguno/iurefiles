@@ -84,6 +84,65 @@ impl Known {
         Ok(c)
     }
 
+    /// Lo que cambió de lugar o de nombre sigue siendo el mismo: conserva su texto y su miniatura sin
+    /// volver a leerlo. `inside` dice qué rutas se indexan. Devuelve cuántos siguió.
+    pub fn moved(
+        &mut self,
+        store: &Store,
+        moves: &[(PathBuf, PathBuf)],
+        inside: impl Fn(&Path) -> bool,
+    ) -> Result<u64> {
+        let mut w = None;
+        let mut n = 0;
+        let moves: HashMap<&Path, &Path> = moves.iter().map(|(a, b)| (a.as_path(), b.as_path())).collect();
+        let place = |old: &str| {
+            let old = Path::new(old);
+            let (from, to) = old.ancestors().find_map(|a| moves.get_key_value(a))?;
+            let rest = old.strip_prefix(from).ok()?;
+            // `join` con nada agregaría una diagonal al final.
+            Some(if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) })
+        };
+        let all: Vec<(String, PathBuf)> = self.files.keys().filter_map(|p| Some((p.clone(), place(p)?))).collect();
+        for (old, new) in all {
+            let same_kind = self.files.get(&old).is_some_and(|r| r.ext == ext_of(&new));
+            let new = new.to_string_lossy().into_owned();
+            // Lo demás lo arregla el repaso, como cualquier cambio.
+            if !same_kind || !inside(Path::new(&new)) || self.files.contains_key(&new) {
+                continue;
+            }
+            let Some(rec) = self.files.remove(&old) else { continue };
+            let body = store.body(rec.id)?.unwrap_or_default();
+            let w = match &mut w {
+                Some(w) => w,
+                none => none.insert(store.writer()?),
+            };
+            w.put(&new, &rec, &body)?;
+            self.files.insert(new, rec);
+            n += 1;
+        }
+        if let Some(w) = w {
+            w.finish()?;
+        }
+        Ok(n)
+    }
+
+    /// Quita lo que ya no está. Si volviera, el repaso lo encuentra.
+    pub fn gone(&mut self, store: &Store, paths: &[PathBuf]) -> Result<()> {
+        let paths: std::collections::HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let gone = |p: &String| Path::new(p).ancestors().any(|a| paths.contains(a));
+        let gone: Vec<String> = self.files.keys().filter(|p| gone(p)).cloned().collect();
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let mut w = store.writer()?;
+        for p in gone {
+            if let Some(r) = self.files.remove(&p) {
+                w.remove(r.id);
+            }
+        }
+        w.finish()
+    }
+
     /// Olvida todo lo que cumpla `f` y rehace el índice para que no quede su texto en disco.
     pub fn forget(&mut self, store: &Store, f: impl Fn(&Path) -> bool) -> Result<u64> {
         let gone: Vec<String> = self.files.keys().filter(|p| f(Path::new(p))).cloned().collect();
