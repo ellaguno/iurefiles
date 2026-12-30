@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use iurefiles_extract::PdfEngine;
 use iurefiles_store::Store;
 
@@ -39,8 +39,18 @@ enum Cmd {
         /// Segundos máximos por archivo.
         #[arg(long, default_value_t = 30)]
         espera: u64,
-        #[command(flatten)]
-        pdf: PdfArgs,
+        /// Reconoce los PDF escaneados con IureOCR; indica la ruta de su programa.
+        #[arg(long, value_name = "PROGRAMA")]
+        iureocr: Option<PathBuf>,
+        /// OCR también de imágenes sueltas (segundos por cada una).
+        #[arg(long, requires = "iureocr")]
+        imagenes: bool,
+        /// Páginas máximas de OCR por archivo.
+        #[arg(long, default_value_t = 100)]
+        paginas: u64,
+        /// Lee también con IureOCR los PDF que ya tienen texto, para comparar motores.
+        #[arg(long, requires = "iureocr")]
+        pdf_con_iureocr: bool,
     },
     /// Busca: contrato "por escrito" tipo:pdf carpeta:acme despues:2026-01 -borrador
     Buscar {
@@ -68,22 +78,9 @@ enum Cmd {
     /// Uso interno: proceso que lee los archivos.
     #[command(hide = true)]
     Lector {
-        #[command(flatten)]
-        pdf: PdfArgs,
+        #[arg(long)]
+        iureocr: Option<PathBuf>,
     },
-}
-
-#[derive(Args, Clone)]
-pub struct PdfArgs {
-    /// Lee los PDF con IureOCR; indica la ruta de su programa.
-    #[arg(long, value_name = "PROGRAMA")]
-    iureocr: Option<PathBuf>,
-}
-
-impl PdfArgs {
-    fn engine(&self) -> PdfEngine {
-        self.iureocr.clone().map_or(PdfEngine::Interno, PdfEngine::IureOcr)
-    }
 }
 
 fn main() -> ExitCode {
@@ -105,13 +102,18 @@ fn run(cli: Cli) -> Res<()> {
             .join("indice-prototipo"),
     };
     match cli.cmd {
-        Cmd::Lector { pdf } => iurefiles_extract::worker::serve(pdf.engine())?,
-        Cmd::Indexar { carpetas, lectores, espera, pdf } => {
+        Cmd::Lector { iureocr } => {
+            iurefiles_extract::worker::serve(iureocr.map_or(PdfEngine::Interno, PdfEngine::IureOcr))?;
+        }
+        Cmd::Indexar { carpetas, lectores, espera, iureocr, imagenes, paginas, pdf_con_iureocr } => {
             let nucleos = std::thread::available_parallelism().map_or(2, |n| n.get());
             let op = indexar::Opciones {
                 lectores: lectores.unwrap_or((nucleos / 2).max(1)).clamp(1, 64),
                 espera: Duration::from_secs(espera.max(1)),
-                iureocr: pdf.iureocr,
+                iureocr,
+                pdf_con_iureocr,
+                imagenes,
+                paginas: paginas.max(1),
             };
             indexar::indexar(&dir, &carpetas, &op)?;
         }

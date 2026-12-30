@@ -16,7 +16,7 @@ use crate::worker::Request;
 use crate::{Extracted, MAX_TEXT};
 
 /// Una respuesta lleva como mucho [`MAX_TEXT`], que en JSON puede crecer al escapar.
-const MAX_LINE: u64 = MAX_TEXT as u64 * 7 + 4096;
+pub(crate) const MAX_LINE: u64 = MAX_TEXT as u64 * 7 + 4096;
 
 #[derive(Clone, Debug)]
 pub struct Job {
@@ -140,7 +140,7 @@ impl Proc {
     }
 }
 
-fn forward(mut out: impl BufRead, tx: &SyncSender<String>) {
+pub(crate) fn forward(mut out: impl BufRead, tx: &SyncSender<String>) {
     loop {
         let mut line = String::new();
         match out.by_ref().take(MAX_LINE).read_line(&mut line) {

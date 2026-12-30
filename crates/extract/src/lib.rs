@@ -4,6 +4,7 @@
 //! lectura ocurre en otro proceso ([`worker`]) y quien indexa solo habla con él ([`pool`]).
 //! Aquí nunca se abre un archivo para escribir.
 
+mod hyphens;
 mod iureocr;
 mod office;
 mod pdf;
@@ -18,6 +19,8 @@ use std::path::{Path, PathBuf};
 use iurefiles_model::Status;
 use serde::{Deserialize, Serialize};
 
+pub use iureocr::{Ocr, OcrRead};
+
 /// Texto máximo por archivo, en bytes; lo que sigue no se busca.
 pub const MAX_TEXT: usize = 4 * 1024 * 1024;
 /// Archivo más grande que se lee.
@@ -29,16 +32,19 @@ pub struct Extracted {
     pub text: String,
     pub truncated: bool,
     pub error: Option<String>,
+    /// Parece un escaneo: casi ninguna página trae texto.
+    #[serde(default)]
+    pub scan: bool,
 }
 
 impl Extracted {
     pub(crate) fn failed(status: Status, error: impl Into<String>) -> Self {
-        Self { status, text: String::new(), truncated: false, error: Some(error.into()) }
+        Self { status, text: String::new(), truncated: false, error: Some(error.into()), scan: false }
     }
 
     fn from_buf(b: TextBuf) -> Self {
         let status = if b.s.trim().is_empty() { Status::SinTexto } else { Status::Leido };
-        Self { status, text: b.s, truncated: b.full, error: None }
+        Self { status, text: b.s, truncated: b.full, error: None, scan: b.scan }
     }
 }
 
@@ -68,6 +74,7 @@ pub enum PdfEngine {
 pub(crate) struct TextBuf {
     pub s: String,
     pub full: bool,
+    pub scan: bool,
 }
 
 impl TextBuf {
@@ -124,6 +131,11 @@ pub fn can_read(ext: &str) -> bool {
     format_of(ext).is_some()
 }
 
+/// ¿Es una imagen que IureOCR sabe reconocer?
+pub fn is_ocr_image(ext: &str) -> bool {
+    matches!(ext, "jpg" | "jpeg" | "png" | "tif" | "tiff" | "bmp" | "webp" | "gif")
+}
+
 pub(crate) struct Extractor {
     engine: PdfEngine,
     iureocr: Option<iureocr::Client>,
@@ -136,7 +148,13 @@ impl Extractor {
 
     pub fn extract(&mut self, path: &Path, ext: &str) -> Extracted {
         let Some(format) = format_of(ext) else {
-            return Extracted { status: Status::SoloNombre, text: String::new(), truncated: false, error: None };
+            return Extracted {
+                status: Status::SoloNombre,
+                text: String::new(),
+                truncated: false,
+                error: None,
+                scan: false,
+            };
         };
         match self.read(path, format) {
             Ok(b) => Extracted::from_buf(b),

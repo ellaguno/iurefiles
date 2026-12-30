@@ -5,7 +5,11 @@ use std::sync::Arc;
 use pdfcraft_render::text::TextFilter;
 use pdfcraft_render::{PageRenderer, RenderConfig};
 
-use crate::{ExtractError, TextBuf};
+use crate::{ExtractError, TextBuf, hyphens};
+
+/// Una página con menos letras que estas no «tiene texto»: a lo mucho un sello o un folio. Es el
+/// umbral de IureOCR, que reconoce justo las páginas que no llegan.
+const PAGE_MIN_CHARS: usize = 100;
 
 pub(crate) fn text(bytes: Vec<u8>) -> Result<TextBuf, ExtractError> {
     let encrypted = contains(&bytes, b"/Encrypt");
@@ -20,9 +24,15 @@ pub(crate) fn text(bytes: Vec<u8>) -> Result<TextBuf, ExtractError> {
     }
     let mut out = TextBuf::default();
     let mut failed = None;
+    let (mut read, mut bare) = (0usize, 0usize);
     for page in 0..pages {
         match pdf.filtered_text(page, TextFilter::default()) {
-            Ok(t) => out.push(&join_hyphens(&t.plain_text())),
+            Ok(t) => {
+                let t = t.plain_text();
+                read += 1;
+                bare += usize::from(t.chars().filter(|c| !c.is_whitespace()).count() < PAGE_MIN_CHARS);
+                out.push(&t);
+            }
             Err(e) => failed = Some(format!("página {}: {e}", page + 1)),
         }
         out.line();
@@ -30,30 +40,13 @@ pub(crate) fn text(bytes: Vec<u8>) -> Result<TextBuf, ExtractError> {
             break;
         }
     }
+    out.s = hyphens::resolve(&out.s);
+    out.scan = bare * 2 > read;
     match failed {
         // Unas páginas malas no quitan el texto de las demás.
         Some(e) if out.s.trim().is_empty() => Err(ExtractError::Other(e)),
         _ => Ok(out),
     }
-}
-
-/// Une las palabras cortadas al final de una línea («arrenda-» + «miento»), que si no nadie
-/// encontraría. Un compuesto cortado justo en su guion también se une: es mucho más raro.
-fn join_hyphens(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find("-\n") {
-        let (before, after) = (rest.get(..i).unwrap_or_default(), rest.get(i + 2..).unwrap_or_default());
-        out.push_str(before);
-        let split = before.chars().next_back().is_some_and(char::is_lowercase)
-            && after.chars().next().is_some_and(char::is_lowercase);
-        if !split {
-            out.push_str("-\n");
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
@@ -63,14 +56,6 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn une_palabras_cortadas() {
-        assert_eq!(
-            join_hyphens("arrenda-\nmiento de 2020-\n2021 A-\nB fin-\n"),
-            "arrendamiento de 2020-\n2021 A-\nB fin-\n"
-        );
-    }
 
     #[test]
     fn basura_no_tumba() {

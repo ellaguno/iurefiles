@@ -33,7 +33,11 @@ target/release/iurefiles-cli borrar --si
 - **Operadores:** `tipo:`, `nombre:`, `carpeta:`, `contenido:`, `antes:`, `despues:` y `estado:`; comillas
   para frases y `-` para excluir. No importan acentos ni mayúsculas.
 - **`informe`** da cifras sin nombres de archivos, para poder compartirlas. `informe --fallos` sí los muestra.
-- **`--iureocr <programa>`** lee los PDF con IureOCR en vez del motor interno.
+- **`indexar --iureocr <programa>`** reconoce los PDF escaneados con [IureOCR](https://github.com/ellaguno/iureocr),
+  sin crear archivos junto a ellos. Necesita una versión **posterior a la 0.6.2**. Va al final, toma segundos por
+  página y se puede interrumpir: la siguiente vez sigue con los archivos que falten.
+  - `--imagenes` incluye fotos e imágenes sueltas.
+  - `--paginas <n>` cambia el máximo por archivo (100).
 - **`.iurefilesignore`** excluye archivos, con la sintaxis de `.gitignore`.
 
 Lee PDF, Word, Excel, PowerPoint, OpenDocument, HTML y texto. De lo demás indexa el nombre. Las unidades

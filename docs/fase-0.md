@@ -73,7 +73,7 @@ IureOCR 0.6.2 publicado, llamado por `--mcp`.
 
 **Recomendación:** motor interno por omisión. Usar IureOCR cuando el interno no encuentra texto apenas
 suma 1 archivo de 226, así que como respaldo de texto no se justifica. Su lugar es el **OCR de
-escaneados**, que el motor interno no hace.
+escaneados**, que el motor interno no hace. Para repetir la comparación: `--iureocr <programa> --pdf-con-iureocr`.
 
 ### Qué necesitaba IureOCR para eso
 
@@ -86,9 +86,25 @@ Hecho en IureOCR el 2026-12-30, todavía sin publicar:
 3. **Guiones de fin de renglón.** PDFium los marca con U+0002. Ahora se une la palabra partida y se
    conserva el guion de los compuestos.
 
-IureFiles todavía no llama a `ocr_text`. Además, su limpieza de guiones, en las dos vías, une siempre:
-convierte «casas-habitación» en «casashabitación» si el guion cae al final del renglón. Falta aplicar
-aquí el criterio de IureOCR.
+## OCR de escaneados
+
+`indexar --iureocr <programa>` agrega una tercera pasada, de lo más reciente a lo más antiguo:
+
+- **Qué entra:** los PDF en los que más de la mitad de las páginas tiene menos de 100 letras, para incluir los
+  que solo llevan un sello o un folio. Con `--imagenes`, también las imágenes sueltas.
+- **Qué no entra:** un PDF con mayoría de páginas de texto y algunos anexos escaneados. Esos anexos siguen sin
+  encontrarse.
+- **Si falla,** el archivo conserva lo que ya se sabía de él y no se reintenta mientras no cambie.
+- **Interrumpirlo** conserva los archivos terminados; el que iba a la mitad se empieza de nuevo.
+
+Probado en Linux con la versión de IureOCR todavía sin publicar: 4 archivos y 8 páginas en 25.1 s (3.1 s por página), todos
+con texto y los originales intactos. A ese ritmo, 1 000 páginas toman cerca de una hora.
+
+**Hilos de Tesseract.** IureOCR le daba 4 por página y no ganaba nada: 2.8 s por página, contra 2.1 s con uno. Con el
+equipo ocupado, 4 hilos no terminaron una página en 20 s; uno tomó 3.8 s. La versión nueva usa uno.
+
+**Se puede acelerar.** Con un hilo por página cabe reconocer varias a la vez: 4 páginas en 4 procesos tomaron 3.0 s, contra
+unos 9 s una tras otra. Es una sola medición y no está aplicado.
 
 ## Cambio respecto al plan
 
@@ -101,4 +117,4 @@ craft-libs siguen siendo candidatos para `.doc`, `.xls` y `.ppt` antiguos.
 - Una carpeta real de trabajo, ni discos mecánicos.
 - La primera búsqueda con el índice fuera de la memoria del sistema.
 - Windows y macOS, más allá de lo que corra la integración continua.
-- Escaneados: se detectan como `sin_texto`, pero no se leen.
+- Escaneados reales: los de prueba se generaron a partir de documentos limpios, sin manchas, torceduras ni letra a mano.

@@ -117,4 +117,10 @@ pub struct FileRecord {
     /// Milisegundos que tardó la lectura.
     pub ms: u64,
     pub error: Option<String>,
+    /// Parece un escaneo: casi ninguna página trae texto.
+    #[serde(default)]
+    pub scan: bool,
+    /// Ya se intentó con OCR; no se repite mientras el archivo no cambie.
+    #[serde(default)]
+    pub ocr: bool,
 }

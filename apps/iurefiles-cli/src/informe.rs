@@ -7,7 +7,7 @@ use iurefiles_store::{Store, summary};
 use serde_json::json;
 
 use crate::Res;
-use crate::indexar::Corrida;
+use crate::indexar::{Corrida, CorridaOcr};
 
 /// Formatos con los que se juzga al extractor.
 const META: &[&str] = &["pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp"];
@@ -15,8 +15,7 @@ const META: &[&str] = &["pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp"];
 pub fn informe(store: &Store, fallos: bool, en_json: bool) -> Res<()> {
     let files = store.files()?;
     if fallos {
-        let mut v: Vec<_> =
-            files.iter().filter(|(_, r)| matches!(r.status, Status::Error | Status::Tiempo | Status::Caido)).collect();
+        let mut v: Vec<_> = files.iter().filter(|(_, r)| r.error.is_some() && r.status != Status::Protegido).collect();
         v.sort_by_key(|(p, _)| p.as_str());
         for (p, r) in v {
             println!("{}\t{p}\t{}", r.status.id(), r.error.as_deref().unwrap_or(""));
@@ -36,7 +35,9 @@ pub fn informe(store: &Store, fallos: bool, en_json: bool) -> Res<()> {
     let chars: u64 = files.values().map(|r| r.chars).sum();
     let disk = store.disk_size();
     let run: Corrida = store.meta("corrida")?.map(|s| serde_json::from_str(&s)).transpose()?.unwrap_or_default();
-    let mut slow: Vec<u64> = files.values().filter(|r| r.ms > 0).map(|r| r.ms).collect();
+    let ocr: Option<CorridaOcr> = store.meta("corrida_ocr")?.map(|s| serde_json::from_str(&s)).transpose()?;
+    let by_ocr = files.values().filter(|r| r.ocr && r.status == Status::Leido).count();
+    let mut slow: Vec<u64> = files.values().filter(|r| r.ms > 0 && !r.ocr).map(|r| r.ms).collect();
     slow.sort_unstable();
     let pct = |p: usize| slow.get((slow.len() * p / 100).min(slow.len().saturating_sub(1))).copied().unwrap_or(0);
     if en_json {
@@ -44,7 +45,7 @@ pub fn informe(store: &Store, fallos: bool, en_json: bool) -> Res<()> {
             "{}",
             json!({"archivos": files.len(), "por_estado": by_status, "por_formato": by_ext, "bytes_indexados": indexed,
                    "letras": chars, "bytes_indice": disk, "ms_por_archivo": {"p50": pct(50), "p95": pct(95), "p99": pct(99)},
-                   "corrida": run})
+                   "corrida": run, "leidos_con_ocr": by_ocr, "corrida_ocr": ocr})
         );
         return Ok(());
     }
@@ -84,5 +85,15 @@ pub fn informe(store: &Store, fallos: bool, en_json: bool) -> Res<()> {
         run.leidos as f64 / run.s_segunda_pasada.max(0.001),
         mb(run.bytes_leidos) / run.s_segunda_pasada.max(0.001)
     );
+    if let Some(o) = ocr {
+        println!(
+            "\nOCR: {by_ocr} archivos leídos en total. Última vez: {} de {} con texto, {} fallidos, {} páginas ({:.1} s cada una)",
+            o.con_texto,
+            o.archivos,
+            o.fallidos,
+            o.paginas,
+            o.segundos / o.paginas.max(1) as f64
+        );
+    }
     Ok(())
 }

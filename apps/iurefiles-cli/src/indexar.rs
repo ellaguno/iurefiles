@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use iurefiles_extract::pool::{self, Job, WorkerCommand};
-use iurefiles_extract::{MAX_FILE, can_read};
+use iurefiles_extract::{MAX_FILE, Ocr, can_read, is_ocr_image};
 use iurefiles_model::{FileRecord, Kind, Status};
 use iurefiles_scan::{Found, ext_of, scan};
 use iurefiles_store::Store;
@@ -14,12 +14,32 @@ use serde::{Deserialize, Serialize};
 use crate::Res;
 
 const COMMIT_FILES: usize = 5000;
+const SAY_EVERY: Duration = Duration::from_secs(10);
 const COMMIT_EVERY: Duration = Duration::from_secs(30);
+/// En el OCR cada página cuesta segundos: se guarda más seguido.
+const COMMIT_OCR: Duration = Duration::from_secs(5);
 
 pub struct Opciones {
     pub lectores: usize,
     pub espera: Duration,
+    /// Programa de IureOCR para reconocer escaneados.
     pub iureocr: Option<PathBuf>,
+    /// Leer también con IureOCR los PDF que ya tienen texto, para comparar.
+    pub pdf_con_iureocr: bool,
+    /// Reconocer también imágenes sueltas.
+    pub imagenes: bool,
+    /// Páginas máximas por escaneo.
+    pub paginas: u64,
+}
+
+/// Lo que se midió en el último OCR.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CorridaOcr {
+    pub archivos: u64,
+    pub con_texto: u64,
+    pub fallidos: u64,
+    pub paginas: u64,
+    pub segundos: f64,
 }
 
 /// Lo que se midió la última vez.
@@ -48,6 +68,8 @@ pub fn indexar(dir: &Path, carpetas: &[PathBuf], op: &Opciones) -> Res<()> {
         }
         roots.push(r);
     }
+    // Antes que nada: si IureOCR no sirve, mejor saberlo ahora que al final.
+    let ocr = op.iureocr.as_deref().map(Ocr::start).transpose()?;
     // El índice no se indexa a sí mismo.
     let store = Store::create(dir)?;
     let own = std::fs::canonicalize(dir)?;
@@ -55,7 +77,7 @@ pub fn indexar(dir: &Path, carpetas: &[PathBuf], op: &Opciones) -> Res<()> {
     eprintln!("Índice en {}", dir.display());
 
     let mut run = Corrida {
-        motor_pdf: if op.iureocr.is_some() { "iureocr" } else { "interno" }.into(),
+        motor_pdf: if op.pdf_con_iureocr { "iureocr" } else { "interno" }.into(),
         lectores: op.lectores,
         ..Corrida::default()
     };
@@ -83,6 +105,70 @@ pub fn indexar(dir: &Path, carpetas: &[PathBuf], op: &Opciones) -> Res<()> {
     // Una actualización sin cambios no pisa las cifras de la indexación completa.
     let key = if run.leidos > 0 { "corrida" } else { "corrida_sin_cambios" };
     store.set_meta(key, &serde_json::to_string(&run)?)?;
+    match ocr {
+        Some(ocr) => escaneados(&store, ocr, &found, op),
+        None => Ok(()),
+    }
+}
+
+/// Tercera pasada: OCR de lo que no tiene texto. Va de uno en uno, porque Tesseract ya usa varios
+/// núcleos, y se puede interrumpir: lo reconocido queda guardado y lo demás se retoma después.
+fn escaneados(store: &Store, mut ocr: Ocr, found: &HashMap<String, Found>, op: &Opciones) -> Res<()> {
+    let mut jobs: Vec<(String, FileRecord)> = store
+        .files()?
+        .into_iter()
+        .filter(|(p, r)| {
+            // `found` dice si leerlo lo descargaría, y deja fuera lo que no es de estas carpetas.
+            let here = found.get(p).is_some_and(|f| !f.remote);
+            let scan = r.ext == "pdf" && (r.status == Status::SinTexto || (r.status == Status::Leido && r.scan));
+            here && !r.ocr && (1..=MAX_FILE).contains(&r.size) && (scan || (op.imagenes && is_ocr_image(&r.ext)))
+        })
+        .collect();
+    if jobs.is_empty() {
+        return Ok(());
+    }
+    jobs.sort_by_key(|(_, r)| std::cmp::Reverse(r.mtime));
+    let (total, start) = (jobs.len(), Instant::now());
+    eprintln!("{total} archivos sin texto pasan a OCR. Puedes interrumpirlo y seguir otro día.");
+    let mut run = CorridaOcr::default();
+    let mut w = store.writer()?;
+    let (mut last, mut said) = (Instant::now(), Instant::now());
+    for (i, (path, mut r)) in jobs.into_iter().enumerate() {
+        let t = Instant::now();
+        let d = ocr.read(&path, op.paginas, |page, pages| {
+            if said.elapsed() > SAY_EVERY {
+                eprintln!("  OCR: archivo {} de {total}, página {page} de {pages}", i + 1);
+                said = Instant::now();
+            }
+        });
+        run.archivos += 1;
+        run.paginas += d.ocr_pages;
+        r.ocr = true;
+        r.error = d.result.error;
+        if d.result.status == Status::Leido {
+            run.con_texto += 1;
+            r.status = Status::Leido;
+            r.chars = d.result.text.chars().count() as u64;
+            r.truncated = d.result.truncated;
+            r.ms = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);
+            w.put(&path, &r, &d.result.text)?;
+        } else {
+            // Sin nada nuevo, se queda lo que ya se sabía de él.
+            run.fallidos += u64::from(d.result.status == Status::Error);
+            w.put_record(&path, &r);
+        }
+        if last.elapsed() > COMMIT_OCR {
+            w.commit()?;
+            last = Instant::now();
+        }
+    }
+    w.finish()?;
+    run.segundos = start.elapsed().as_secs_f64();
+    eprintln!(
+        "OCR: {} de {} con texto, {} páginas en {:.1} s.",
+        run.con_texto, run.archivos, run.paginas, run.segundos
+    );
+    store.set_meta("corrida_ocr", &serde_json::to_string(&run)?)?;
     Ok(())
 }
 
@@ -161,7 +247,20 @@ fn nuevo(id: u64, f: &Found) -> FileRecord {
         Status::Pendiente
     };
     let kind = Kind::of_ext(&ext);
-    FileRecord { id, size: f.size, mtime: f.mtime, ext, kind, status, chars: 0, truncated: false, ms: 0, error: None }
+    FileRecord {
+        id,
+        size: f.size,
+        mtime: f.mtime,
+        ext,
+        kind,
+        status,
+        chars: 0,
+        truncated: false,
+        ms: 0,
+        error: None,
+        scan: false,
+        ocr: false,
+    }
 }
 
 /// Segunda pasada: contenido, en procesos aparte.
@@ -176,7 +275,7 @@ fn contenido(
         return Ok(());
     }
     let mut args = vec!["lector".into()];
-    if let Some(p) = &op.iureocr {
+    if let (true, Some(p)) = (op.pdf_con_iureocr, &op.iureocr) {
         args.extend(["--iureocr".into(), p.into()]);
     }
     let cmd = WorkerCommand { program: std::env::current_exe()?, args };
@@ -189,6 +288,7 @@ fn contenido(
         r.chars = d.result.text.chars().count() as u64;
         r.truncated = d.result.truncated;
         r.error = d.result.error;
+        r.scan = d.result.scan;
         r.ms = u64::try_from(d.elapsed.as_millis()).unwrap_or(u64::MAX);
         run.leidos += 1;
         run.bytes_leidos += r.size;

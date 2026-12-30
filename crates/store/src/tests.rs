@@ -13,6 +13,8 @@ fn rec(id: u64, ext: &str, mtime: i64) -> FileRecord {
         truncated: false,
         ms: 0,
         error: None,
+        scan: false,
+        ocr: false,
     }
 }
 

@@ -246,6 +246,11 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Guarda solo los datos de un archivo; su texto en el índice se queda como estaba.
+    pub fn put_record(&mut self, path: &str, rec: &FileRecord) {
+        self.puts.insert(path.to_string(), rec.clone());
+    }
+
     pub fn remove(&mut self, path: &str, id: u64) {
         self.w.delete_term(Term::from_field_u64(self.store.f.id, id));
         self.removes.push(path.to_string());
