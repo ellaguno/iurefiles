@@ -135,11 +135,26 @@ pub fn scan(root: &Path, skip: &[PathBuf], exclude: &[String]) -> Scan {
             out.secrets += 1;
             continue;
         }
-        let mtime = meta.modified().ok().map(millis).unwrap_or(0);
+        let mtime = mtime(&meta);
         let remote = only_online(&meta) || entry.path().parent().is_some_and(|p| mounts.is_remote(p));
         out.files.push(Found { path: entry.into_path(), size: meta.len(), mtime, remote });
     }
     out
+}
+
+/// Última modificación, en milisegundos desde 1970.
+pub fn mtime(meta: &std::fs::Metadata) -> i64 {
+    meta.modified().ok().map(millis).unwrap_or(0)
+}
+
+/// ¿Está en una unidad de red? Solo en Linux se sabe.
+pub fn is_remote(dir: &Path) -> bool {
+    Mounts::load().is_remote(dir)
+}
+
+/// Dónde hay algo montado. Vacío fuera de Linux.
+pub fn mount_points() -> Vec<PathBuf> {
+    Mounts::load().points.into_iter().map(|(p, _)| p).collect()
 }
 
 fn millis(t: std::time::SystemTime) -> i64 {
@@ -160,7 +175,7 @@ fn error_path(e: &ignore::Error) -> Option<PathBuf> {
 
 /// OneDrive y compañía marcan así los archivos que solo están en la nube.
 #[cfg(windows)]
-fn only_online(meta: &std::fs::Metadata) -> bool {
+pub fn only_online(meta: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x0004_0000;
@@ -168,8 +183,9 @@ fn only_online(meta: &std::fs::Metadata) -> bool {
     meta.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
 }
 
+/// OneDrive y compañía marcan así los archivos que solo están en la nube.
 #[cfg(not(windows))]
-fn only_online(_: &std::fs::Metadata) -> bool {
+pub fn only_online(_: &std::fs::Metadata) -> bool {
     false
 }
 

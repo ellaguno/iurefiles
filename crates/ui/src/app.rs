@@ -6,32 +6,44 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use egui::{Align, Context, Key, KeyboardShortcut, Layout, Modifiers, RichText, Ui, vec2};
+use egui::{Align, Context, Key, KeyboardShortcut, Layout, Modifiers, PointerButton, RichText, Ui, vec2};
+use iurefficient_ui::fonts::{self, FontChoice};
 use iurefficient_ui::list::{Column, ListState, ListView, SortDir};
 use iurefficient_ui::palette::CommandPalette;
 use iurefficient_ui::split::{self, PaneKind};
+use iurefficient_ui::window::{self, WindowChrome};
 use iurefficient_ui::{
     Banner, Density, EmptyState, Icon, Lang, SearchField, Severity, ThemeMode, Toasts, icons, lang, pick,
-    primary_button, section_label, sidebar_item, system, theme,
+    primary_button, system, theme,
 };
 use iurefiles_engine::passes::ReadOptions;
 use iurefiles_engine::{
-    Answer, Ask, Command, Engine, Finder, Options, Pause, Phase, Previews, Row, SourceError, Status, Wake, Want,
+    Answer, Ask, Command, Engine, Finder, Listing, Look, Options, Pause, Phase, Previews, Row, SourceError, Status,
+    Wake, Want,
 };
+use iurefiles_media::Launch;
 use iurefiles_model::Kind;
 use iurefiles_store::{Marks, Search, Sort, Store};
 use serde::{Deserialize, Serialize};
 
+use crate::apps::Apps;
 use crate::commands::{self, Cmd};
+use crate::pane::{self, Rgb};
 use crate::preview::Preview;
 use crate::settings::SettingsPage;
+use crate::sidebar::Known;
 use crate::thumbs::Thumbs;
-use crate::{desktop, kinds, text};
+use crate::{desktop, header, kinds, text};
 
 /// Resultados que se listan; el total sí se cuenta completo.
 const MAX_ROWS: usize = 2000;
 /// Mientras se indexa, los resultados a la vista no se rehacen más seguido que esto.
 const REFRESH: Duration = Duration::from_secs(2);
+/// Cada cuánto se vuelve a mirar la carpeta abierta; menos seguido si está en la red.
+const LOOK_AGAIN: Duration = Duration::from_secs(3);
+const LOOK_AGAIN_REMOTE: Duration = Duration::from_secs(20);
+/// Carpetas que se recuerdan para «Atrás».
+const MAX_BACK: usize = 100;
 const PREFS: &str = "interfaz";
 
 /// El índice abierto y lo que trabaja sobre él.
@@ -40,10 +52,12 @@ pub struct Core {
     pub finder: Finder,
     pub previews: Previews,
     pub store: Arc<Store>,
+    /// Cómo arrancar el reproductor.
+    pub media: Launch,
 }
 
 impl Core {
-    pub fn start(store: Store, own: &Path, read: ReadOptions, wake: Wake) -> std::io::Result<Self> {
+    pub fn start(store: Store, own: &Path, read: ReadOptions, media: Launch, wake: Wake) -> std::io::Result<Self> {
         let store = Arc::new(store);
         let worker = read.worker.clone();
         let op = Options { read, own: own.to_path_buf(), watch: true };
@@ -52,6 +66,7 @@ impl Core {
             finder: Finder::start(Arc::clone(&store), Arc::clone(&wake))?,
             previews: Previews::start(Arc::clone(&store), worker, wake)?,
             store,
+            media,
         })
     }
 }
@@ -90,11 +105,24 @@ pub struct FilesApp {
     state: Option<State>,
     /// Búsqueda con la que se abre.
     initial: String,
+    /// Botones y bordes de la ventana, si no los pone el sistema.
+    chrome: Option<WindowChrome>,
 }
 
 impl FilesApp {
     pub fn new(host: Arc<dyn Host>, initial: String) -> Self {
-        Self { host, state: None, initial }
+        Self { host, state: None, initial, chrome: None }
+    }
+
+    /// La ventana se abrió sin la barra del sistema: su lugar lo ocupa la cabecera.
+    pub fn with_chrome(mut self, chrome: WindowChrome) -> Self {
+        self.chrome = Some(chrome);
+        self
+    }
+
+    /// Se llama desde `eframe::App::raw_input_hook`.
+    pub fn raw_input_hook(ctx: &Context, raw: &mut egui::RawInput) {
+        window::release_after_os_drag(ctx, raw);
     }
 
     fn open(&self, ctx: &Context) -> State {
@@ -136,17 +164,24 @@ impl FilesApp {
             Some(s) => s,
             None => {
                 system::watch_system_theme(&ctx);
-                system::install_fonts(&ctx, true);
+                // El tamaño del texto se elige en los ajustes; las teclas de zoom lo desharían.
+                ctx.options_mut(|o| o.zoom_with_keyboard = false);
+                fonts::install_choice(&ctx, &FontChoice::Bundled);
                 theme::apply(&ctx, ThemeMode::System, Density::Compact);
                 self.open(&ctx)
             }
         };
         theme::refresh(&ctx);
+        if !matches!(state, State::Ready(_)) {
+            // Aunque no haya índice, la ventana se tiene que poder mover y cerrar.
+            header::show(ui, self.chrome.as_ref(), None, |_| {}, |_| {});
+        }
         self.state = Some(match state {
             State::Opening(rx) => match rx.try_recv() {
                 Ok(Ok(core)) => {
-                    let mut m = Main::new(&ctx, core, self.host.index_dir(), std::mem::take(&mut self.initial));
-                    m.ui(ui);
+                    let text = std::mem::take(&mut self.initial);
+                    let m = Main::new(&ctx, core, self.host.index_dir(), text, self.chrome.clone());
+                    ctx.request_repaint();
                     State::Ready(Box::new(m))
                 }
                 Ok(Err(b)) => State::Blocked(b),
@@ -169,6 +204,11 @@ impl FilesApp {
                 if m.wipe { self.wipe(&ctx, Some(m.core)) } else { State::Ready(m) }
             }
         });
+        if let Some(c) = &self.chrome
+            && !matches!(&self.state, Some(State::Ready(m)) if m.prefs.native_frame)
+        {
+            window::frame(ui, c, egui::Id::unique("iurefiles-marco"));
+        }
     }
 
     fn blocked(&self, ui: &mut Ui, b: Blocked) -> State {
@@ -252,6 +292,21 @@ pub struct Prefs {
     pub lang: String,
     pub view: View,
     pub preview: bool,
+    /// Como la escribe [`FontChoice::key`].
+    pub font: String,
+    pub text_pct: u32,
+    pub crisp: bool,
+    pub accent: Rgb,
+    pub sidebar_color: Rgb,
+    pub header_color: Rgb,
+    pub list_color: Rgb,
+    pub preview_color: Rgb,
+    /// Con la barra de título del sistema.
+    pub native_frame: bool,
+    /// Secciones plegadas de la barra lateral.
+    pub collapsed: Vec<String>,
+    pub hidden: bool,
+    pub volume: u8,
 }
 
 impl Default for Prefs {
@@ -262,12 +317,31 @@ impl Default for Prefs {
             lang: String::new(),
             view: View::List,
             preview: true,
+            font: FontChoice::Bundled.key(),
+            text_pct: 100,
+            crisp: false,
+            accent: None,
+            sidebar_color: None,
+            header_color: None,
+            list_color: None,
+            preview_color: None,
+            native_frame: false,
+            collapsed: Vec::new(),
+            hidden: false,
+            volume: 80,
         }
     }
 }
 
 impl Prefs {
-    fn apply(&self, ctx: &Context) {
+    /// `old`: lo que ya estaba puesto. Cambiar la letra cuesta; no se repite sin motivo.
+    fn apply(&self, ctx: &Context, old: Option<&Prefs>) {
+        if old.is_none_or(|o| o.font != self.font || o.crisp != self.crisp) {
+            fonts::set_crisp_text(ctx, self.crisp);
+            fonts::install_choice(ctx, &FontChoice::from_key(&self.font));
+        }
+        system::set_text_scale(ctx, self.text_pct.clamp(80, 150) as f32 / 100.0);
+        theme::set_accent(ctx, self.accent.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b)));
         lang::set_lang(match self.lang.as_str() {
             "es" => Lang::Es,
             "en" => Lang::En,
@@ -282,13 +356,15 @@ impl Prefs {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page {
+pub(crate) enum Page {
     Search,
     Settings,
 }
 
+/// Lo que hay en la lista: el resultado de una búsqueda, o el contenido de una carpeta (`look`).
 struct Found {
     search: Search,
+    look: Option<Look>,
     total: usize,
     rows: Vec<Row>,
     took: Duration,
@@ -307,17 +383,30 @@ pub(crate) struct Main {
     pub index_dir: PathBuf,
     page: Page,
     text: String,
-    kind: Option<Kind>,
-    under: Option<PathBuf>,
+    pub kind: Option<Kind>,
+    /// La carpeta actual. Sin nada que buscar, se enseña lo que tiene en el disco.
+    pub under: Option<PathBuf>,
+    pub back: Vec<Option<PathBuf>>,
+    pub fwd: Vec<Option<PathBuf>>,
+    /// Ruta por elegir cuando aparezca en la lista.
+    select: Option<String>,
+    pub known: Known,
+    chrome: Option<WindowChrome>,
     sort: Sort,
     /// Lo último que se pidió, con qué versión del índice y cuándo.
     asked: Option<(Search, u64, Instant)>,
+    /// La carpeta que se está leyendo o ya se leyó, igual.
+    looked: Option<(Look, u64, Instant)>,
+    reading: Option<Receiver<Result<Listing, String>>>,
     found: Option<Found>,
     error: Option<String>,
     list: ListState,
     columns: Vec<Column>,
+    /// Las de una carpeta: el tipo en lugar de la ruta.
+    look_columns: Vec<Column>,
     snippets: HashMap<u64, Option<(String, Marks)>>,
     thumbs: Thumbs,
+    apps: Apps,
     preview: Preview,
     palette: CommandPalette,
     pub toasts: Toasts,
@@ -328,13 +417,19 @@ pub(crate) struct Main {
     focus_search: bool,
     /// Comando para el próximo cuadro.
     pending: Option<Cmd>,
+    menu_on_dir: bool,
 }
 
-fn columns() -> Vec<Column> {
+fn columns(look: bool) -> Vec<Column> {
     vec![
         Column::new("", 30.0).fixed().not_sortable(),
         Column::new(pick("Name", "Nombre"), 300.0).grow().min_width(160.0),
-        Column::new(pick("Folder", "Carpeta"), 170.0).min_width(60.0).not_sortable(),
+        Column::new(
+            if look { pick("Type", "Tipo") } else { pick("Folder", "Carpeta") },
+            if look { 120.0 } else { 170.0 },
+        )
+        .min_width(60.0)
+        .not_sortable(),
         Column::new(pick("Modified", "Modificado"), 92.0).right().min_width(60.0),
         Column::new(pick("Size", "Tamaño"), 76.0).right().min_width(50.0),
     ]
@@ -345,10 +440,13 @@ const COL_DATE: usize = 3;
 const COL_SIZE: usize = 4;
 
 impl Main {
-    fn new(ctx: &Context, core: Core, index_dir: PathBuf, text: String) -> Self {
+    fn new(ctx: &Context, core: Core, index_dir: PathBuf, text: String, chrome: Option<WindowChrome>) -> Self {
         let prefs: Prefs =
             core.store.meta(PREFS).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        prefs.apply(ctx);
+        prefs.apply(ctx, None);
+        if prefs.native_frame && chrome.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+        }
         Self {
             settings: SettingsPage::new(&core.engine.config()),
             core,
@@ -360,14 +458,23 @@ impl Main {
             text,
             kind: None,
             under: None,
+            back: Vec::new(),
+            fwd: Vec::new(),
+            select: None,
+            known: Known::new(),
+            chrome,
             sort: Sort::Best,
             asked: None,
+            looked: None,
+            reading: None,
             found: None,
             error: None,
             list: ListState::default(),
-            columns: columns(),
+            columns: columns(false),
+            look_columns: columns(true),
             snippets: HashMap::new(),
             thumbs: Thumbs::default(),
+            apps: Apps::default(),
             preview: Preview::default(),
             palette: CommandPalette::default(),
             toasts: Toasts::default(),
@@ -376,6 +483,7 @@ impl Main {
             wipe: false,
             focus_search: true,
             pending: None,
+            menu_on_dir: false,
         }
     }
 
@@ -391,7 +499,20 @@ impl Main {
             self.run(&ctx, c);
         }
         self.dropped(&ctx);
-        split::top_bar(ui, "arriba", |ui| self.top(ui, modal));
+        self.known.refresh(&ctx);
+        let chrome = self.chrome.clone().filter(|_| !self.prefs.native_frame);
+        let color = self.prefs.header_color;
+        {
+            // Los dos lados de la cabecera usan la ventana entera, uno después del otro.
+            let me = std::cell::RefCell::new(&mut *self);
+            header::show(
+                ui,
+                chrome.as_ref(),
+                color,
+                |ui| me.borrow_mut().buttons(ui),
+                |ui| me.borrow_mut().search_field(ui, modal),
+            );
+        }
         split::bottom_bar(ui, "abajo", |ui| self.status_bar(ui, &status));
         match self.page {
             Page::Settings => {
@@ -402,15 +523,24 @@ impl Main {
                     self.focus_search = true;
                 }
             }
-            Page::Search if status.sources.is_empty() => {
-                split::center(ui, PaneKind::Content, |ui| self.welcome(ui));
-            }
             Page::Search => {
-                split::left(ui, "filtros", PaneKind::Sidebar, 210.0, 150.0..=360.0, |ui| self.sidebar(ui, &status));
-                if self.prefs.preview {
-                    split::right(ui, "vista", PaneKind::Detail, 360.0, 240.0..=900.0, |ui| self.preview_ui(ui));
+                let p = &self.prefs;
+                let (side, detail, list) = (p.sidebar_color, p.preview_color, p.list_color);
+                let empty = status.sources.is_empty() && self.under.is_none();
+                pane::left(ui, "filtros", (210.0, 150.0..=360.0), side, |ui| self.sidebar(ui, &status));
+                if self.prefs.preview && !empty {
+                    pane::right(ui, "vista", (360.0, 240.0..=1100.0), detail, |ui| self.preview_ui(ui));
                 }
-                split::center(ui, PaneKind::Content, |ui| self.results(ui, &status));
+                pane::center(ui, PaneKind::Content, list, |ui| {
+                    if empty {
+                        self.welcome(ui);
+                    } else {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let indexed = self.under.as_ref().is_some_and(|u| self.is_indexed(u, &status));
+                        self.path_bar(ui, indexed);
+                        self.results(ui, &status);
+                    }
+                });
             }
         }
         self.search(&status, &ctx);
@@ -422,11 +552,12 @@ impl Main {
         self.confirm_ui(&ctx);
         self.toasts.show(&ctx);
         if self.prefs != self.saved {
+            self.prefs.apply(&ctx, Some(&self.saved));
             if self.prefs.lang != self.saved.lang {
-                self.prefs.apply(&ctx);
-                self.columns = columns();
-            } else {
-                self.prefs.apply(&ctx);
+                (self.columns, self.look_columns) = (columns(false), columns(true));
+            }
+            if self.prefs.native_frame != self.saved.native_frame {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(self.prefs.native_frame));
             }
             self.save_prefs();
             self.saved = self.prefs.clone();
@@ -454,7 +585,7 @@ impl Main {
             let latest = |s: &Search| self.asked.as_ref().is_some_and(|(a, _, _)| a == s);
             match a {
                 Answer::Found { search, total, rows, took } if latest(&search) => {
-                    self.found(Found { search, total, rows, took });
+                    self.found(Found { search, look: None, total, rows, took });
                 }
                 Answer::Failed { search, error } if latest(&search) => self.error = Some(error),
                 Answer::Snippet { text, id, found } if self.shown_text() == Some(text.as_str()) => {
@@ -468,6 +599,24 @@ impl Main {
             match r.want {
                 Want::Thumb => self.thumbs.put(ctx, r.id, r.mtime, r.image),
                 Want::Page { page, px } => self.preview.image(ctx, r.id, page, px, r.image),
+                Want::View => self.preview.doc(r.id, r.view, r.image.is_err()),
+                Want::Text => self.preview.loose_text(r.id, r.text, r.image.is_err()),
+            }
+        }
+        if let Some(rx) = &self.reading {
+            match rx.try_recv() {
+                Ok(r) => {
+                    self.reading = None;
+                    match r {
+                        Ok(l) => self.listed(l),
+                        Err(e) => {
+                            self.error = Some(e);
+                            self.found = None;
+                        }
+                    }
+                }
+                Err(TryRecvError::Disconnected) => self.reading = None,
+                Err(TryRecvError::Empty) => {}
             }
         }
         if let Some(rx) = &self.picking {
@@ -484,34 +633,106 @@ impl Main {
         }
     }
 
+    fn listed(&mut self, l: Listing) {
+        let search = Search { sort: l.look.sort, ..Search::default() };
+        let total = l.rows.len();
+        self.found(Found { search, look: Some(l.look), total, rows: l.rows, took: Duration::ZERO });
+    }
+
     fn found(&mut self, f: Found) {
-        let same = self.found.as_ref().is_some_and(|o| o.search == f.search);
+        let same = self.found.as_ref().is_some_and(|o| o.search == f.search && o.look == f.look);
         self.error = None;
-        let keep = self.list.selection.cursor().and(self.list.selection.keys().next());
-        let at = keep.and_then(|k| f.rows.iter().position(|r| r.rec.id == k));
+        // Por su ruta: el identificador cambia cuando un archivo entra al índice.
+        let keep = self.current().filter(|_| same).map(|r| r.path.clone());
+        let keep = self.select.take().or(keep);
+        let at = keep.and_then(|k| f.rows.iter().position(|r| r.path == k));
         // Un fragmento sin nada se vuelve a pedir: quizá su contenido se acaba de leer.
         self.snippets.retain(|_, s| same && s.is_some());
-        match (at, f.rows.first()) {
-            (Some(i), Some(_)) if same => {
-                let key = keep.unwrap_or_default();
-                self.list.selection.select_only(i, key);
+        // También si antes no había nada: los resultados pueden llegar mientras se sigue indexando.
+        let none = !same || self.list.selection.is_empty();
+        let first = (none && !f.search.text.trim().is_empty()).then_some(0);
+        // Al escribir, el primero queda listo para abrirse con Enter.
+        match at.or(first).and_then(|i| Some((i, f.rows.get(i)?))) {
+            Some((i, r)) => {
+                self.list.selection.select_only(i, r.rec.id);
+                if !same {
+                    self.list.scroll_to(i);
+                }
             }
-            // Al escribir, el primero queda listo para abrirse con Enter.
-            (_, Some(first)) if !same && !f.search.text.trim().is_empty() => {
-                self.list.selection.select_only(0, first.rec.id);
-                self.list.scroll_to(0);
-            }
-            _ if !same => {
+            None => {
                 self.list.selection.clear();
-                self.list.scroll_to(0);
+                if !same {
+                    self.list.scroll_to(0);
+                }
             }
-            _ => self.list.selection.clear(),
         }
         self.found = Some(f);
     }
 
+    fn is_indexed(&self, p: &Path, status: &Status) -> bool {
+        status.sources.iter().any(|s| p.starts_with(&s.path))
+    }
+
+    /// Va a una carpeta; `None` es todo el índice.
+    pub fn go(&mut self, to: Option<PathBuf>) {
+        self.page = Page::Search;
+        if to != self.under {
+            let old = std::mem::replace(&mut self.under, to);
+            self.back.push(old);
+            if self.back.len() > MAX_BACK {
+                self.back.remove(0);
+            }
+            self.fwd.clear();
+        }
+    }
+
+    pub fn can_go_up(&self) -> bool {
+        self.under.as_ref().is_some_and(|u| u.parent().is_some())
+    }
+
+    /// La carpeta que hay que leer del disco, si no se está buscando en el índice.
+    fn look(&self, status: &Status) -> Option<Look> {
+        let dir = self.under.clone()?;
+        let searching = !self.text.trim().is_empty() || self.kind.is_some();
+        if searching && self.is_indexed(&dir, status) {
+            return None;
+        }
+        Some(Look {
+            remote: self.known.is_drive(&dir),
+            dir,
+            filter: self.text.clone(),
+            kind: self.kind,
+            sort: self.sort,
+            hidden: self.prefs.hidden,
+        })
+    }
+
+    fn read_folder(&mut self, want: Look, generation: u64, ctx: &Context) {
+        let every = if want.remote { LOOK_AGAIN_REMOTE } else { LOOK_AGAIN };
+        if let Some((look, seen, at)) = &self.looked
+            && *look == want
+        {
+            let wait = if *seen == generation { every } else { REFRESH };
+            let left = wait.saturating_sub(at.elapsed());
+            if self.reading.is_some() || !left.is_zero() || !ctx.input(|i| i.focused) {
+                ctx.request_repaint_after(left.max(Duration::from_millis(200)));
+                return;
+            }
+        }
+        self.looked = Some((want.clone(), generation, Instant::now()));
+        let ctx = ctx.clone();
+        let wake = Arc::new(move || ctx.request_repaint());
+        self.reading = Some(iurefiles_engine::list(Arc::clone(&self.core.store), want, wake));
+    }
+
     /// Pide la búsqueda si cambió lo que se quiere, o el índice.
     fn search(&mut self, status: &Status, ctx: &Context) {
+        if let Some(look) = self.look(status) {
+            self.asked = None;
+            self.read_folder(look, status.generation, ctx);
+            return;
+        }
+        (self.looked, self.reading) = (None, None);
         let want = Search {
             text: self.text.clone(),
             kinds: self.kind.into_iter().collect(),
@@ -557,6 +778,19 @@ impl Main {
     }
 
     fn shortcuts(&mut self, ctx: &Context) {
+        let pressed = |b| ctx.input(|i| i.pointer.button_pressed(b));
+        if pressed(PointerButton::Extra1) {
+            self.run(ctx, Cmd::Back);
+        }
+        if pressed(PointerButton::Extra2) {
+            self.run(ctx, Cmd::Forward);
+        }
+        if self.page == Page::Search
+            && !ctx.text_edit_focused()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace))
+        {
+            self.run(ctx, Cmd::Up);
+        }
         for c in Cmd::ALL {
             if c.shortcut().is_some_and(|s| ctx.input_mut(|i| i.consume_shortcut(&s))) {
                 self.run(ctx, c);
@@ -565,8 +799,14 @@ impl Main {
     }
 
     pub fn run(&mut self, ctx: &Context, c: Cmd) {
+        let dir = self.current().is_some_and(|r| r.dir);
         let file = self.current().map(|r| PathBuf::from(&r.path));
         match (c, file) {
+            (Cmd::Open, Some(p)) if dir => {
+                self.text.clear();
+                self.kind = None;
+                self.go(Some(p));
+            }
             (Cmd::Open, Some(p)) => {
                 if let Err(e) = desktop::open(&p) {
                     self.failed_open(&e);
@@ -580,10 +820,43 @@ impl Main {
                 ctx.copy_text(p.to_string_lossy().into_owned());
                 self.toasts.push(Severity::Success, pick("Path copied", "Ruta copiada"), None, 2.5);
             }
-            (Cmd::OnlyThisFolder, Some(p)) => self.under = p.parent().map(Path::to_path_buf),
-            (Cmd::Open | Cmd::Reveal | Cmd::CopyPath | Cmd::OnlyThisFolder, None) => {}
+            (Cmd::OnlyThisFolder, Some(p)) => self.go(p.parent().map(Path::to_path_buf)),
+            (Cmd::GoToFolder, Some(p)) => {
+                self.text.clear();
+                self.kind = None;
+                self.select = Some(p.to_string_lossy().into_owned());
+                self.go(p.parent().map(Path::to_path_buf));
+            }
+            (Cmd::Open | Cmd::Reveal | Cmd::CopyPath | Cmd::OnlyThisFolder | Cmd::GoToFolder, None) => {}
+            (Cmd::IndexHere, p) => {
+                if let Some(d) = p.filter(|_| dir).or_else(|| self.under.clone()) {
+                    self.add_folder(&d);
+                }
+            }
+            (Cmd::Back, _) => {
+                if let Some(p) = self.back.pop() {
+                    self.page = Page::Search;
+                    self.fwd.push(std::mem::replace(&mut self.under, p));
+                }
+            }
+            (Cmd::Forward, _) => {
+                if let Some(p) = self.fwd.pop() {
+                    self.page = Page::Search;
+                    self.back.push(std::mem::replace(&mut self.under, p));
+                }
+            }
+            (Cmd::Up, _) => {
+                if let Some(u) = self.under.clone().filter(|_| self.can_go_up()) {
+                    self.select = Some(u.to_string_lossy().into_owned());
+                    self.go(u.parent().map(Path::to_path_buf));
+                }
+            }
+            (Cmd::ToggleHidden, _) => self.prefs.hidden = !self.prefs.hidden,
             (Cmd::AddFolder, _) => self.pick_folder(ctx),
-            (Cmd::Rescan, _) => self.core.engine.send(Command::Rescan),
+            (Cmd::Rescan, _) => {
+                self.looked = None;
+                self.core.engine.send(Command::Rescan);
+            }
             (Cmd::TogglePause, _) => {
                 let paused = self.core.engine.config().paused;
                 self.core.engine.send(Command::Pause(!paused));
@@ -593,7 +866,8 @@ impl Main {
             (Cmd::TogglePreview, _) => self.prefs.preview = !self.prefs.preview,
             (Cmd::ClearFilters, _) => {
                 self.text.clear();
-                (self.kind, self.under, self.sort, self.list.sort) = (None, None, Sort::Best, None);
+                (self.kind, self.sort, self.list.sort) = (None, Sort::Best, None);
+                self.go(None);
                 self.focus_search = true;
             }
             (Cmd::Settings, _) => {
@@ -643,54 +917,92 @@ impl Main {
         }
     }
 
-    fn top(&mut self, ui: &mut Ui, modal: bool) {
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for c in [Cmd::Settings, Cmd::TogglePreview, Cmd::ViewGrid, Cmd::ViewList] {
-                    let tip = match c.shortcut() {
-                        Some(s) => format!("{} ({})", c.label(), ui.ctx().format_shortcut(&s)),
-                        None => c.label().to_string(),
-                    };
-                    if icons::icon_button(ui, c.icon(), &tip, true).clicked() {
-                        self.run(&ui.ctx().clone(), c);
-                    }
-                }
-                let focus = std::mem::take(&mut self.focus_search);
-                let text = &mut self.text;
-                let room = vec2((ui.available_width() - 6.0).max(80.0), ui.available_height());
-                let layout = Layout::left_to_right(Align::Center);
-                let (r, keys) = ui
-                    .allocate_ui_with_layout(room, layout, |ui| {
-                        let id = ui.make_persistent_id(egui::Id::unique("buscar"));
-                        if focus && !modal {
-                            ui.memory_mut(|m| m.request_focus(id));
-                        }
-                        // Con el cursor en el texto, las flechas y Enter son de los resultados.
-                        let mine = !modal && ui.memory(|m| m.has_focus(id));
-                        let keys = [Key::ArrowDown, Key::ArrowUp, Key::Enter]
-                            .map(|k| mine && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k)));
-                        let field = SearchField::new(text)
-                            .id_salt("buscar")
-                            .hint(pick(
-                                "Search by name or content: contract type:pdf after:2026-01",
-                                "Busca por nombre o contenido: contrato tipo:pdf despues:2026-01",
-                            ))
-                            .shortcut(KeyboardShortcut::new(Modifiers::COMMAND, Key::F));
-                        (field.show(ui), keys)
-                    })
-                    .inner;
-                let [down, up, enter] = keys;
-                if down || up {
-                    self.move_by(if down { 1 } else { -1 });
-                }
-                if enter {
-                    self.run(&ui.ctx().clone(), Cmd::Open);
-                }
-                if r.changed() {
-                    self.page = Page::Search;
-                }
-            });
-        });
+    /// Los botones de la cabecera, de derecha a izquierda.
+    fn buttons(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let mut run = None;
+        let mut button = |ui: &mut Ui, c: Cmd, on: bool| {
+            let r = icons::icon_button(ui, c.icon(), &c.tip(&ctx), true);
+            if on {
+                let line = r.rect.shrink2(vec2(6.0, 0.0));
+                ui.painter().hline(
+                    line.x_range(),
+                    r.rect.bottom() - 1.0,
+                    egui::Stroke::new(2.0, theme::colors(ui).accent),
+                );
+            }
+            if r.clicked() {
+                run = Some(c);
+            }
+        };
+        button(ui, Cmd::Settings, self.page == Page::Settings);
+        crate::settings::quick_menu(ui, &mut self.prefs);
+        button(ui, Cmd::TogglePreview, self.prefs.preview);
+        ui.add_space(6.0);
+        button(ui, Cmd::ViewGrid, self.prefs.view == View::Grid);
+        button(ui, Cmd::ViewList, self.prefs.view == View::List);
+        if let Some(c) = run {
+            self.run(&ctx, c);
+        }
+    }
+
+    /// La búsqueda y, si cabe, el botón de la paleta de comandos.
+    fn search_field(&mut self, ui: &mut Ui, modal: bool) {
+        let ctx = ui.ctx().clone();
+        let commands = ui.available_width() > 420.0;
+        let id = ui.make_persistent_id(egui::Id::unique("buscar"));
+        if std::mem::take(&mut self.focus_search) && !modal {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        // Con el cursor en el texto, las flechas y Enter son de los resultados.
+        let mine = !modal && ui.memory(|m| m.has_focus(id));
+        let [down, up, enter] = [Key::ArrowDown, Key::ArrowUp, Key::Enter]
+            .map(|k| mine && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k)));
+        let hint = match &self.under {
+            Some(u) => format!("{} {}", pick("Search in", "Buscar en"), self.place_label(u)),
+            None => pick(
+                "Search by name or content: contract type:pdf after:2026-01",
+                "Busca por nombre o contenido: contrato tipo:pdf despues:2026-01",
+            )
+            .to_string(),
+        };
+        let field = SearchField::new(&mut self.text)
+            .id_salt("buscar")
+            .hint(hint)
+            .desired_width(ui.available_width() - if commands { 130.0 } else { 0.0 })
+            .shortcut(KeyboardShortcut::new(Modifiers::COMMAND, Key::F));
+        let r = field.show(ui);
+        // egui le quita el foco con Esc antes de que el campo alcance a vaciarse.
+        if r.lost_focus() && !self.text.is_empty() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.text.clear();
+            r.request_focus();
+        }
+        if commands {
+            let keys = ctx.format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K));
+            let b = egui::Button::new(pick("Commands", "Comandos"))
+                .min_size(vec2(112.0, theme::density(&ctx).control_height()));
+            if ui.add(b.shortcut_text(keys)).clicked() {
+                self.palette.open();
+            }
+        }
+        if down || up {
+            self.move_by(if down { 1 } else { -1 });
+        }
+        if enter {
+            // Al filtrar una carpeta no hay nada elegido: se abre lo primero.
+            if self.list.selection.is_empty() {
+                self.move_by(1);
+            }
+            self.run(&ctx, Cmd::Open);
+        }
+        if r.changed() {
+            self.page = Page::Search;
+        }
+    }
+
+    /// Cómo se le dice a una carpeta: «Inicio», el nombre de la unidad o el suyo.
+    fn place_label(&self, p: &Path) -> String {
+        self.known.root_of(p).filter(|(r, _)| r == p).map_or_else(|| folder_name(p), |(_, n)| n)
     }
 
     fn status_bar(&mut self, ui: &mut Ui, s: &Status) {
@@ -718,6 +1030,12 @@ impl Main {
         let left = small(left);
         let total = small(format!("{} {}", text::files(s.files), pick("indexed", "en el índice")));
         let shown = self.found.as_ref().filter(|_| self.page == Page::Search).map(|f| {
+            if f.look.is_some() {
+                let dirs = f.rows.iter().filter(|r| r.dir).count();
+                let folders = if dirs == 1 { pick("folder", "carpeta") } else { pick("folders", "carpetas") };
+                let n = (f.rows.len() - dirs) as u64;
+                return small(format!("{} {folders} · {}", text::count(dirs as u64), text::files(n)));
+            }
             let n = text::count(f.total as u64);
             let what = if f.total == 1 { pick("result", "resultado") } else { pick("results", "resultados") };
             let some = if f.total > f.rows.len() {
@@ -790,59 +1108,16 @@ impl Main {
         });
     }
 
-    fn sidebar(&mut self, ui: &mut Ui, s: &Status) {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            section_label(ui, pick("Folders", "Carpetas"));
-            let all = self.under.is_none();
-            if side_row(ui, |p, r, i, a| icons::paint(p, r, Icon::Inbox, i, a), pick("All", "Todas"), s.files, all)
-                .clicked()
-            {
-                self.under = None;
-            }
-            let mut inside = false;
-            for src in &s.sources {
-                let on = self.under.as_ref() == Some(&src.path);
-                inside |= on;
-                let note = text::source_note(src);
-                let icon = if note.is_some() { Icon::Warning } else { Icon::Folder };
-                let r =
-                    side_row(ui, |p, r, i, a| icons::paint(p, r, icon, i, a), &folder_name(&src.path), src.files, on);
-                if r.clicked() {
-                    self.under = (!on).then(|| src.path.clone());
-                }
-                let tip = src.path.display().to_string();
-                r.on_hover_text(note.map_or(tip.clone(), |n| format!("{tip}\n{n}")));
-            }
-            // Una carpeta de adentro, elegida desde un archivo.
-            if let Some(u) = self.under.clone().filter(|_| !inside)
-                && sidebar_item(ui, Some(Icon::Filter), &folder_name(&u), 0, true)
-                    .on_hover_text(format!("{}\n{}", u.display(), pick("Click to remove", "Clic para quitarla")))
-                    .clicked()
-            {
-                self.under = None;
-            }
-            if sidebar_item(ui, Some(Icon::Plus), Cmd::AddFolder.label(), 0, false).clicked() {
-                self.pick_folder(&ui.ctx().clone());
-            }
-            ui.add_space(12.0);
-            section_label(ui, pick("Types", "Tipos"));
-            for k in Kind::ALL {
-                let n = s.kinds.get(&k).copied().unwrap_or(0);
-                let on = self.kind == Some(k);
-                if (n > 0 || on)
-                    && side_row(ui, |p, r, i, a| kinds::paint(p, r, k, i, a), text::kind_label(k), n, on).clicked()
-                {
-                    self.kind = (!on).then_some(k);
-                }
-            }
-        });
-    }
-
     fn results(&mut self, ui: &mut Ui, status: &Status) {
         if let Some(e) = &self.error {
             egui::Frame::new().inner_margin(8.0).show(ui, |ui| Banner::new(Severity::Warning, e).show(ui));
         }
         let Some(found) = self.found.take() else { return };
+        if found.rows.is_empty() && found.look.is_some() && self.text.trim().is_empty() && self.kind.is_none() {
+            EmptyState::new(Icon::Folder, pick("This folder is empty", "Esta carpeta está vacía")).show(ui);
+            self.found = Some(found);
+            return;
+        }
         if found.rows.is_empty() {
             let reading = status.pending > 0 || status.phase == Phase::Scanning;
             let body = if reading {
@@ -855,7 +1130,7 @@ impl Main {
             };
             let action = pick("Clear search and filters", "Quitar búsqueda y filtros");
             let mut e = EmptyState::new(Icon::Search, pick("Nothing found", "No se encontró nada")).body(body);
-            if !self.text.is_empty() || self.kind.is_some() || self.under.is_some() {
+            if !self.text.is_empty() || self.kind.is_some() {
                 e = e.action(action);
             }
             if e.show(ui) {
@@ -867,7 +1142,15 @@ impl Main {
         match self.prefs.view {
             View::List => self.list_ui(ui, &found),
             View::Grid => {
-                let act = crate::grid::show(ui, &found.rows, &mut self.list, &mut self.thumbs, &self.core.previews);
+                let act = crate::grid::show(
+                    ui,
+                    &found.rows,
+                    &mut self.list,
+                    &mut self.thumbs,
+                    &mut self.apps,
+                    &self.core.previews,
+                );
+                self.note_dir(&found.rows);
                 self.after(ui, act.open, act.menu);
             }
         }
@@ -883,9 +1166,11 @@ impl Main {
         let now = chrono::Local::now();
         let sources = self.core.engine.config().sources;
         let ctx = ui.ctx().clone();
-        let (snippets, finder) = (&mut self.snippets, &self.core.finder);
+        let looking = found.look.is_some();
+        let columns = if looking { &mut self.look_columns } else { &mut self.columns };
+        let (snippets, finder, apps) = (&mut self.snippets, &self.core.finder, &mut self.apps);
         let rows = &found.rows;
-        let out = ListView::new("resultados", &mut self.columns, rows.len())
+        let out = ListView::new("resultados", columns, rows.len())
             .row_height(row_h)
             .label(pick("Results", "Resultados"))
             .show(
@@ -895,8 +1180,11 @@ impl Main {
                 |row| {
                     let Some(r) = rows.get(row.index) else { return };
                     let c = *row.colors();
-                    kinds::paint(row.painter(), kinds::centered(row.cell(0), 18.0), r.rec.kind, c.text_muted, c.accent);
-                    let name = r.path.rsplit(['/', '\\']).next().unwrap_or(&r.path);
+                    let at = kinds::centered(row.cell(0), 18.0);
+                    if !kinds::app_icon(row.painter(), at, r, apps) {
+                        kinds::paint_row(row.painter(), at, r, c.text_muted, c.accent);
+                    }
+                    let name = r.name();
                     let cell = row.cell(COL_NAME);
                     let id = r.rec.id;
                     let snippet = if searching {
@@ -925,11 +1213,18 @@ impl Main {
                         }
                         None => row.text(COL_NAME, name),
                     }
-                    let folder = short_folder(&r.path, &sources);
+                    let folder = match (looking, r.dir) {
+                        (false, _) => short_folder(&r.path, &sources),
+                        (true, true) => pick("Folder", "Carpeta").to_string(),
+                        (true, false) => text::file_label(&r.rec),
+                    };
                     let f = row.cell(2);
                     let f = if snippet.is_some() { f.with_max_y(f.top() + line * 0.95) } else { f };
                     row.text_in(f, Align::Min, &folder, font.clone(), c.text_muted);
-                    for (col, t) in [(COL_DATE, text::date(r.rec.mtime, now)), (COL_SIZE, text::size(r.rec.size))] {
+                    for (col, t) in [
+                        (COL_DATE, text::date(r.rec.mtime, now)),
+                        (COL_SIZE, if r.dir { String::new() } else { text::size(r.rec.size) }),
+                    ] {
                         row.text_muted_tabular(col, &t);
                     }
                 },
@@ -946,7 +1241,14 @@ impl Main {
                 (_, false) => Sort::Largest,
             };
         }
+        self.note_dir(rows);
         self.after(ui, out.activated.is_some(), Some(out.response));
+    }
+
+    /// El menú cambia si lo elegido es una carpeta.
+    fn note_dir(&mut self, rows: &[Row]) {
+        let key = self.list.selection.keys().next();
+        self.menu_on_dir = key.is_some_and(|k| rows.iter().any(|r| r.rec.id == k && r.dir));
     }
 
     /// Abrir con doble clic y el menú contextual, iguales en las dos vistas. Va con los resultados
@@ -954,8 +1256,19 @@ impl Main {
     fn after(&mut self, ui: &Ui, open: bool, menu: Option<egui::Response>) {
         let mut cmd = open.then_some(Cmd::Open);
         if let Some(r) = menu {
+            let looking = self.look(&self.core.engine.status()).is_some();
+            let dir = self.menu_on_dir;
             r.context_menu(|ui| {
-                for c in [Cmd::Open, Cmd::Reveal, Cmd::CopyPath, Cmd::OnlyThisFolder] {
+                let all = [Cmd::Open, Cmd::Reveal, Cmd::CopyPath, Cmd::GoToFolder, Cmd::OnlyThisFolder, Cmd::IndexHere];
+                for c in all {
+                    let fits = match c {
+                        Cmd::GoToFolder | Cmd::OnlyThisFolder => !looking,
+                        Cmd::IndexHere => dir,
+                        _ => true,
+                    };
+                    if !fits {
+                        continue;
+                    }
                     if icons::menu_item(ui, Some(c.icon()), c.label()).clicked() {
                         cmd = Some(c);
                         ui.close();
@@ -976,7 +1289,7 @@ impl Main {
             return;
         };
         let text = self.shown_text().unwrap_or_default().to_string();
-        if let Some(c) = self.preview.show(ui, &row, &text, &self.core) {
+        if let Some(c) = self.preview.show(ui, &row, &text, &self.core, &mut self.apps, &mut self.prefs.volume) {
             self.run(&ui.ctx().clone(), c);
         }
     }
@@ -1041,41 +1354,6 @@ impl Main {
             self.confirm = None;
         }
     }
-}
-
-/// Renglón de la barra lateral con su cuenta en gris a la derecha.
-fn side_row(
-    ui: &mut Ui,
-    icon: impl FnOnce(&egui::Painter, egui::Rect, egui::Color32, egui::Color32),
-    label: &str,
-    n: u64,
-    on: bool,
-) -> egui::Response {
-    let c = theme::colors(ui);
-    let d = theme::density(ui.ctx());
-    let size = vec2(ui.available_width(), d.row_height().max(24.0));
-    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-    let p = ui.painter();
-    if on || r.hovered() {
-        p.rect_filled(rect, 5.0, if on { c.selection } else { c.hover });
-    }
-    if r.has_focus() {
-        p.rect_stroke(rect, 5.0, egui::Stroke::new(2.0, c.focus), egui::StrokeKind::Inside);
-    }
-    let side = d.icon_size();
-    let at = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - side / 2.0), vec2(side, side));
-    icon(p, at, if on { c.accent } else { c.text_muted }, c.accent);
-    let font = theme::tabular_font(ui.ctx(), d.small_size());
-    let g = p.layout_no_wrap(text::count(n), font, c.text_muted);
-    let (left, right) = (at.right() + 8.0, rect.right() - 8.0 - g.size().x);
-    p.galley(egui::pos2(right, rect.center().y - g.size().y / 2.0), g, c.text_muted);
-    let mut job = egui::text::LayoutJob::simple_singleline(label.into(), theme::body_font(ui.ctx()), c.text);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((right - left - 8.0).max(0.0));
-    let g = p.layout_job(job);
-    p.galley(egui::pos2(left, rect.center().y - g.size().y / 2.0), g, c.text);
-    let spoken = format!("{label} ({n})");
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &spoken));
-    r
 }
 
 pub(crate) fn folder_name(p: &Path) -> String {

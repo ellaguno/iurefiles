@@ -53,17 +53,18 @@ mod b64 {
 /// ¿Se puede hacer una imagen de un archivo con esta extensión?
 pub fn can_picture(ext: &str) -> bool {
     matches!(ext, "pdf" | "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif")
+        || iurefiles_media::is_video(ext)
 }
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) fn picture(path: &Path, ext: &str, r: PictureRequest) -> Res<Picture> {
-    let bytes = crate::read_all(path)?;
     let px = r.px.clamp(16, MAX_PX);
     let (img, pages) = match ext {
-        "pdf" => pdf(bytes, r.page, px)?,
-        "heic" | "heif" => (heif(&bytes, px)?, 1),
-        _ => (bitmap(bytes)?, 1),
+        "pdf" => pdf(crate::read_all(path)?, r.page, px)?,
+        "heic" | "heif" => (heif(&crate::read_all(path)?, px)?, 1),
+        e if iurefiles_media::is_video(e) => (video(path, px)?, 1),
+        _ => (bitmap(crate::read_all(path)?)?, 1),
     };
     let img = flatten(&shrink(img, px, r.jpeg));
     let mut data = Vec::new();
@@ -73,6 +74,13 @@ pub(crate) fn picture(path: &Path, ext: &str, r: PictureRequest) -> Res<Picture>
         img.write_with_encoder(PngEncoder::new_with_quality(&mut data, CompressionType::Fast, FilterType::Adaptive))?;
     }
     Ok(Picture { data, pages })
+}
+
+/// Un cuadro del video. Solo se lee ese pedazo del archivo, mida lo que mida.
+fn video(path: &Path, px: u32) -> Res<DynamicImage> {
+    let p = iurefiles_media::still(path, px)?;
+    let img = image::RgbaImage::from_raw(p.width as u32, p.height as u32, p.rgba);
+    Ok(DynamicImage::ImageRgba8(img.ok_or("cuadro incompleto")?))
 }
 
 fn bitmap(bytes: Vec<u8>) -> Res<DynamicImage> {

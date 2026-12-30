@@ -1,7 +1,7 @@
 # IureFiles
 
-Encuentra cualquier archivo de tus carpetas por nombre, tipo, fecha o contenido, **sin moverlo ni
-modificarlo**. Todo ocurre en tu equipo: ni el texto ni los nombres salen de él.
+Recorre tus carpetas, mira y reproduce lo que hay en ellas, y encuentra cualquier archivo por nombre, tipo,
+fecha o contenido, **sin moverlo ni modificarlo**. Todo ocurre en tu equipo: ni el texto ni los nombres salen de él.
 
 > **Fase 1.** Ya tiene ventana y el índice se guarda cifrado, pero es una versión temprana. Linux primero.
 
@@ -17,12 +17,21 @@ Con el paquete `iurefiles-linux-x86_64` de la última corrida de
 cargo build --release -p iurefiles && packaging/linux/instalar.sh
 ```
 
-Necesita un llavero (GNOME Keyring o KWallet). `instalar.sh --quitar` lo desinstala.
+Necesita un llavero (GNOME Keyring o KWallet) y, para el sonido, PipeWire, PulseAudio o ALSA (`pw-cat`, `pacat`
+o `aplay`). `instalar.sh --quitar` lo desinstala.
 
 ## Teclado
 
 Se escribe directamente; las flechas recorren los resultados y Enter abre. Ctrl+K muestra todos los
 comandos con sus atajos.
+
+Al entrar a una carpeta se ve su contenido, y lo que se escribe se busca dentro de ella. Alt con las flechas
+va atrás, adelante y arriba; Ctrl+H muestra lo oculto.
+
+## Aspecto
+
+En Ajustes se eligen la letra y su tamaño, el color de acento, los de la barra lateral, la barra de título, la
+lista y la vista previa, o una de las combinaciones hechas.
 
 ## Línea de comandos
 
@@ -55,7 +64,8 @@ de red y los archivos que solo están en la nube se indexan por nombre, sin desc
 |---|---|
 | `model` | Tipos comunes |
 | `scan` | Recorre carpetas y decide qué no entra |
-| `extract` | Saca el texto, en procesos separados con límite de tiempo y memoria |
+| `extract` | Saca el texto y prepara lo que se ve, en procesos separados con límite de tiempo y memoria |
+| `media` | Reproduce audio y video, también en procesos separados |
 | `crypt` | Cifrado del índice |
 | `store` | Índice (redb y tantivy) y búsqueda |
 | `engine` | Indexación continua, vigilancia, búsqueda y miniaturas en segundo plano |

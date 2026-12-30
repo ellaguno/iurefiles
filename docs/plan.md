@@ -17,8 +17,8 @@ con qué está relacionado.
 
 ### Qué no es
 
-- No es un administrador de archivos completo: no copia, mueve, renombra ni borra. «Mostrar en la
-  carpeta» y «Abrir con…» delegan en el sistema.
+- **Todavía** no copia, mueve, renombra ni borra. Ya se navega por carpetas, discos y unidades de
+  IureDav, y la meta es que se pueda dejar el administrador de archivos (§5.1).
 - No sincroniza ni respalda.
 - No edita documentos.
 
@@ -112,6 +112,10 @@ Leer un archivo de una unidad montada lo **descarga**. Por eso, en esas unidades
 - consultar si están montadas va siempre en un hilo aparte: `iuredav_mounts` lee la carpeta y en red
   tarda segundos (ya congeló IureDesk una vez).
 
+Aparte de indexarlas, esas unidades **se pueden recorrer** desde la barra lateral, igual que los discos
+conectados. Ahí no se descarga nada sin pedirlo: la vista previa muestra «Descargar para verlo aquí». De
+IureDav solo se lee su lista de perfiles en este equipo, y la sección no aparece si no está configurado.
+
 ### 4.3 Dos pasadas
 
 1. **Rápida:** nombre, ruta, tipo, tamaño, fecha. La app sirve desde que termina.
@@ -150,6 +154,29 @@ contrato arrendamiento cliente:acme tipo:pdf despues:2026-01
 
 **Por concepto:** al principio, etiquetas y sinónimos del usuario. En la fase 4, búsqueda por
 significado con un modelo que corre en el equipo y se descarga solo con permiso.
+
+### 5.1 Reemplazar al administrador de archivos
+
+El usuario debe poder dejar su navegador de archivos: aquí hace lo mismo y además busca.
+
+| Paso | Estado |
+|---|---|
+| Recorrer carpetas con ruta, atrás, adelante y subir; ver lo oculto; ordenar | Hecho |
+| Lugares, discos conectados y unidades de IureDav | Hecho |
+| Reproducir audio y video | Hecho |
+| Leer cualquier archivo de texto: código con colores, configuración, Markdown con formato; o avisar que es binario | Hecho |
+| Decir con qué aplicación se abre cada archivo, con su icono | Hecho en Linux; en Windows solo el nombre; falta macOS |
+| Crear carpeta, renombrar, copiar, mover y enviar a la papelera | **Por decidir** (§11, 8) |
+| Copiar y pegar con otras aplicaciones, arrastrar hacia afuera | Con lo anterior |
+| Pestañas, elegir varios, propiedades, «Abrir con…» | Después |
+| Ver modelos 3D (STL, OBJ, 3MF, glTF) con Sculpta o Bob | Después; van en el proceso lector, como todo lo que abre archivos |
+
+Si se aceptan las operaciones, las reglas serían: solo a petición del usuario y nunca por el motor ni por
+MCP; borrar es siempre enviar a la papelera; no sobrescribir sin preguntar; deshacer la última, y los
+vínculos siguen al archivo porque IureFiles sabe a dónde fue.
+
+La barra lateral está hecha de secciones que se pliegan. Clientes, proyectos y tareas serán secciones más
+cuando lleguen las fases 2 y 3.
 
 ## 6. Ligar
 
@@ -263,6 +290,7 @@ El índice concentra el texto de todos los documentos: es más delicado que cual
 - Sin telemetría. Conexiones posibles: la instancia, GitHub (versiones) y descarga de modelos con
   permiso.
 - Extractores en proceso aparte y sin red. Tamaños, profundidad y tiempo acotados.
+- El reproductor también decodifica en procesos aparte, sellados igual que el lector.
 - La app nunca abre un archivo del usuario para escribir; una prueba automática lo comprueba con
   huella y fecha antes y después de indexar.
 
@@ -313,7 +341,8 @@ son correctas.
 
 ### Fase 4 — Ampliar
 
-OCR en segundo plano, miniaturas de Office, búsqueda por significado, audio y video.
+OCR en segundo plano, miniaturas de Office, modelos 3D, búsqueda por significado, y buscar en lo que se
+dice en audios y videos. Reproducirlos se adelantó a la fase 1.
 
 ## 10. Riesgos
 
@@ -324,6 +353,7 @@ OCR en segundo plano, miniaturas de Office, búsqueda por significado, audio y v
 | Texto de PDF deficiente | Se mide en la fase 0; IureOCR es la alternativa. |
 | Sugerencias molestas | Solo confianza alta por omisión; el rechazo se recuerda. |
 | Un asistente externo saca texto del equipo | Apagado por omisión, permiso por carpeta, aviso y registro (§7.1). |
+| Patentes de H.264 y HEVC | Los decodificadores son de código abierto, pero algunos países cobran por distribuirlos. Revisarlo antes de vender o publicar en una tienda; se pueden quitar al compilar. |
 | Primera indexación pesada | Dos pasadas, pausas, recientes primero. |
 | Formatos `.doc`, `.xls`, `.ppt` antiguos | Al principio solo por nombre; craft-libs tiene lectores que habría que evaluar. |
 | Permisos de macOS y empaquetado en Flatpak o MSIX | Limitan leer carpetas; se validan al inicio de la fase 2. |
@@ -339,5 +369,6 @@ OCR en segundo plano, miniaturas de Office, búsqueda por significado, audio y v
 | 5 | Recurso único de referencias externas en el servidor | Sí, antes de construir `email-links` |
 | 6 | Sistema inicial | Linux, como IureDesk |
 | 7 | Búsqueda por MCP: en la fase 2 o antes | Fase 2: necesita el cifrado y los ajustes por carpeta de la fase 1 |
+| 8 | Que IureFiles pueda renombrar, copiar, mover y enviar a la papelera | Sí, con las reglas de §5.1: sin eso no reemplaza al administrador de archivos |
 
 La fase 0 solo necesita la decisión 1 y una carpeta de prueba.

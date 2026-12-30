@@ -22,6 +22,7 @@ unimplemented = "deny"
 unreachable = "deny"
 
 [workspace.dependencies]
+iurefiles-media = { path = "crates/media" }
 iurefiles-model = { path = "crates/model" }
 iurefiles-scan = { path = "crates/scan" }
 iurefiles-crypt = { path = "crates/crypt" }
@@ -48,6 +49,11 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 clap = { version = "4", features = ["derive", "env"] }
 base64 = "0.22"
 craft-heif = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+# Audio y video: del mismo commit que craft-heif. Decodificadores en Rust, sin ffmpeg.
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df", default-features = false, features = ["decode"] }
+craft-media = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df", default-features = false, features = ["isobmff", "matroska"] }
+craft-video = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df", default-features = false, features = ["h264-decode", "hevc-decode", "vp8-decode", "vp9-decode", "av1-decode", "mjpeg", "threads"] }
+cpal = "0.18"
 directories = "6"
 encoding_rs = "0.8"
 ignore = "0.4"
@@ -55,6 +61,13 @@ ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 landlock = "0.4"
 notify = "9"
+# Ver código y Markdown. Las mismas piezas que IureEditor, y las gramáticas que le faltan a syntect.
+pulldown-cmark = { version = "0.13", default-features = false }
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
+# Iconos de aplicaciones de Linux.
+resvg = { version = "0.48", default-features = false }
+windows-registry = "0.6"
 quick-xml = "0.43"
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 # Mismas versiones mayores que IureDesk (redb, no SQLite; tantivy sin zstd, que es C).

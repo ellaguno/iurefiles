@@ -15,6 +15,7 @@ workspace = true
 iurefiles-crypt = { workspace = true }
 iurefiles-engine = { workspace = true }
 iurefiles-extract = { workspace = true }
+iurefiles-media = { workspace = true }
 iurefiles-store = { workspace = true }
 iurefiles-ui = { workspace = true }
 directories = { workspace = true }
@@ -32,3 +33,6 @@ keyring = { workspace = true, features = ["windows-native"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { workspace = true, features = ["apple-native"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

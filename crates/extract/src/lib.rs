@@ -11,13 +11,14 @@ mod pdf;
 mod picture;
 mod plain;
 pub mod pool;
+pub mod view;
 pub mod worker;
 
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use iurefiles_model::Status;
+use iurefiles_model::{Kind, Status};
 use serde::{Deserialize, Serialize};
 
 pub use iureocr::{Ocr, OcrRead};
@@ -50,6 +51,7 @@ impl Extracted {
     }
 }
 
+#[derive(Debug)]
 pub(crate) enum ExtractError {
     Protected,
     Other(String),
@@ -124,6 +126,8 @@ fn format_of(ext: &str) -> Option<Format> {
         "txt" | "md" | "markdown" | "text" | "log" | "srt" | "vtt" | "tex" | "rst" | "org" | "csv" | "tsv" | "rs"
         | "py" | "js" | "ts" | "tsx" | "jsx" | "c" | "h" | "cpp" | "java" | "go" | "rb" | "php" | "sh" | "sql"
         | "css" | "json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "conf" => Format::Plain,
+        // Lo demás que se conozca como código o configuración.
+        _ if Kind::of_ext(ext) == Kind::Codigo => Format::Plain,
         _ => return None,
     })
 }
@@ -131,6 +135,11 @@ fn format_of(ext: &str) -> Option<Format> {
 /// ¿Sabe IureFiles leer el contenido de esta extensión?
 pub fn can_read(ext: &str) -> bool {
     format_of(ext).is_some()
+}
+
+/// ¿Se muestra por su contenido, sea lo que sea? No los formatos que tienen su propio lector.
+pub fn can_view(ext: &str) -> bool {
+    matches!(format_of(ext), None | Some(Format::Plain | Format::Html))
 }
 
 /// ¿Es una imagen que IureOCR sabe reconocer?
