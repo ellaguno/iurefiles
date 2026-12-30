@@ -1,0 +1,67 @@
+# Publica una versión: al subir una etiqueta vX.Y.Z, o a mano desde main (Actions › Release ›
+# Run workflow) con la versión; en ese caso GitHub crea la etiqueta. Ver docs/publicar.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión a publicar, p. ej. v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: release
+
+env:
+  TAG: ${{ inputs.version || github.ref_name }}
+
+jobs:
+  version:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: La versión coincide con Cargo.toml y tiene notas
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo "::error::Las versiones se publican desde main."
+            exit 1
+          fi
+          if [[ "$TAG" != v* ]]; then
+            echo "::error::La versión lleva «v» al principio: v$TAG"
+            exit 1
+          fi
+          packaging/notas.sh "$TAG"
+
+  # Las mismas pruebas y los mismos paquetes de cada cambio.
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  publicar:
+    needs: ci
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: iurefiles-linux-x64
+          path: dist
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum IureFiles_* > SHA256SUMS
+          cat SHA256SUMS
+      # `gh` sube todo a un borrador y lo publica al final: nadie ve una release a medias.
+      # Si la versión ya se publicó, falla en vez de cambiarla.
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          packaging/notas.sh "$TAG" > notas.md
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "IureFiles ${TAG#v}" --notes-file notas.md

@@ -32,3 +32,37 @@ keyring = { workspace = true, features = ["windows-native"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { workspace = true, features = ["apple-native"] }
+
+# Paquetes de Linux: los arma packaging/linux/empaquetar.sh. La ventana abre OpenGL, Wayland o X11 y
+# xkbcommon en tiempo de ejecución, así que no aparecen entre las bibliotecas enlazadas.
+[package.metadata.deb]
+maintainer = "Iurefficient <https://iurefficient.com>"
+section = "utils"
+priority = "optional"
+depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1, xdg-utils"
+recommends = "gnome-keyring | kwalletmanager, xdg-desktop-portal"
+extended-description = """\
+Busca en tus carpetas por nombre, tipo, fecha o contenido, sin mover ni modificar \
+los archivos. Todo ocurre en el equipo y el índice se guarda cifrado."""
+assets = [
+    ["target/release/iurefiles", "usr/bin/", "755"],
+    ["../../packaging/linux/iurefiles.desktop", "usr/share/applications/", "644"],
+    ["assets/iurefiles-256.png", "usr/share/icons/hicolor/256x256/apps/iurefiles.png", "644"],
+    ["../../NOTICE", "usr/share/doc/iurefiles/", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/iurefiles", dest = "/usr/bin/iurefiles", mode = "755" },
+    { source = "packaging/linux/iurefiles.desktop", dest = "/usr/share/applications/iurefiles.desktop", mode = "644" },
+    { source = "apps/iurefiles/assets/iurefiles-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/iurefiles.png", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/iurefiles/LICENSE", mode = "644" },
+    { source = "NOTICE", dest = "/usr/share/licenses/iurefiles/NOTICE", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+libglvnd-glx = "*"
+libglvnd-egl = "*"
+xdg-utils = "*"
