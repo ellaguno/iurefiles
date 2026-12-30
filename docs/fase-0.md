@@ -75,17 +75,20 @@ IureOCR 0.6.2 publicado, llamado por `--mcp`.
 suma 1 archivo de 226, así que como respaldo de texto no se justifica. Su lugar es el **OCR de
 escaneados**, que el motor interno no hace.
 
-### Qué necesita IureOCR para eso
+### Qué necesitaba IureOCR para eso
 
-1. **OCR que solo devuelva texto.** Hoy `ocr_file` siempre escribe un PDF o `.txt` junto al original, y
-   IureFiles no puede crear archivos en las carpetas del usuario.
-2. **`extract_text` más rápido en documentos largos.** Vuelve a abrir el PDF en cada llamada, entrega
-   como máximo 200 000 letras por vez y cuenta las letras de cada página con costo cuadrático. Creemos que eso
-   explica los 28.3 s; no lo hemos perfilado.
-3. **Unir palabras cortadas.** PDFium marca el guion de fin de renglón con U+0002 y `extract_text` lo deja
-   pasar. IureFiles ya lo limpia por su lado.
+Hecho en IureOCR el 2026-12-30, todavía sin publicar:
 
-Los tres también le sirven a cualquier otro cliente de IureOCR.
+1. **OCR que solo devuelve texto.** La herramienta nueva `ocr_text` no crea archivos. `ocr_file` siempre
+   escribe junto al original, y IureFiles no puede hacerlo en las carpetas del usuario.
+2. **`extract_text` más rápido en documentos largos.** Cada llamada extraía todas las páginas hasta el final y
+   descartaba las que no cabían.
+3. **Guiones de fin de renglón.** PDFium los marca con U+0002. Ahora se une la palabra partida y se
+   conserva el guion de los compuestos.
+
+IureFiles todavía no llama a `ocr_text`. Además, su limpieza de guiones, en las dos vías, une siempre:
+convierte «casas-habitación» en «casashabitación» si el guion cae al final del renglón. Falta aplicar
+aquí el criterio de IureOCR.
 
 ## Cambio respecto al plan
 
