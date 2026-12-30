@@ -1,6 +1,7 @@
 # Plan: IureFiles, encontrar y ligar archivos locales
 
-Estado: **fase 0 construida** (2026-12-30). Resultados en [fase-0.md](fase-0.md).
+Estado: **fase 1 construida** (2026-12-30), falta el uso diario. Resultados en [fase-0.md](fase-0.md) y
+[fase-1.md](fase-1.md).
 
 ## 1. Qué es
 

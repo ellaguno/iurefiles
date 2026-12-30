@@ -155,3 +155,104 @@ fn flatten(img: &DynamicImage) -> RgbImage {
     }
     out
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn make(name: &str, data: &[u8], r: PictureRequest) -> Res<(RgbImage, usize)> {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join(name);
+        std::fs::write(&p, data).unwrap();
+        let ext = name.rsplit('.').next().unwrap();
+        let out = picture(&p, ext, r)?;
+        Ok((image::load_from_memory(&out.data).unwrap().to_rgb8(), out.pages))
+    }
+
+    const PAGE: PictureRequest = PictureRequest { page: 0, px: 400, jpeg: false };
+
+    fn near(a: &Rgb<u8>, b: [u8; 3]) -> bool {
+        a.0.iter().zip(b).all(|(x, y)| x.abs_diff(y) < 40)
+    }
+
+    /// Izquierda roja, derecha azul, en 120 × 80.
+    fn halves() -> RgbImage {
+        RgbImage::from_fn(120, 80, |x, _| if x < 60 { Rgb([200, 30, 30]) } else { Rgb([30, 30, 200]) })
+    }
+
+    #[test]
+    fn reduce_y_no_agranda() {
+        let mut png = Cursor::new(Vec::new());
+        halves().write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let small = PictureRequest { page: 0, px: 60, jpeg: true };
+        assert_eq!(make("a.png", png.get_ref(), small).unwrap().0.dimensions(), (60, 40));
+        assert_eq!(make("a.png", png.get_ref(), PAGE).unwrap().0.dimensions(), (120, 80));
+        // Con la extensión equivocada también se abre.
+        assert!(make("a.jpg", png.get_ref(), PAGE).is_ok());
+    }
+
+    #[test]
+    fn lo_transparente_queda_blanco() {
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 0, 0]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(make("a.png", png.get_ref(), PAGE).unwrap().0.get_pixel(4, 4).0, [255; 3]);
+    }
+
+    /// Las fotos de teléfono vienen acostadas y con la orden de girarlas.
+    #[test]
+    fn respeta_el_giro_de_la_foto() {
+        let mut jpg = Vec::new();
+        halves().write_with_encoder(JpegEncoder::new_with_quality(&mut jpg, 95)).unwrap();
+        // EXIF con orientación 6: un cuarto de vuelta a la derecha.
+        let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        jpg.splice(2..2, exif.iter().copied());
+        let (img, _) = make("a.jpg", &jpg, PAGE).unwrap();
+        assert_eq!(img.dimensions(), (80, 120));
+        assert!(near(img.get_pixel(40, 20), [200, 30, 30]) && near(img.get_pixel(40, 100), [30, 30, 200]));
+    }
+
+    #[test]
+    fn heic() {
+        let (img, _) = make("a.heic", include_bytes!("../tests/data/mitades.heic"), PAGE).unwrap();
+        assert_eq!(img.dimensions(), (120, 80));
+        assert!(near(img.get_pixel(20, 40), [200, 30, 30]) && near(img.get_pixel(100, 40), [30, 30, 200]));
+        let (img, _) = make("a.heic", include_bytes!("../tests/data/mitades-girada.heic"), PAGE).unwrap();
+        assert_eq!(img.dimensions(), (80, 120));
+        assert!(near(img.get_pixel(40, 20), [200, 30, 30]));
+    }
+
+    #[test]
+    fn pagina_de_pdf() {
+        // Dos páginas de 200 × 100; la segunda, con un cuadro rojo a la izquierda.
+        let pdf = b"%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 200 100]>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R>>endobj
+4 0 obj<</Type/Page/Parent 2 0 R/Contents 5 0 R>>endobj
+5 0 obj<</Length 24>>stream
+1 0 0 rg 0 0 100 100 re f
+endstream endobj
+trailer<</Root 1 0 R>>
+%%EOF";
+        let (img, pages) = make("a.pdf", pdf, PAGE).unwrap();
+        assert_eq!((img.dimensions(), pages), ((400, 200), 2));
+        assert_eq!(img.get_pixel(100, 100).0, [255; 3]);
+        // Una página de más muestra la última.
+        for page in [1, 9] {
+            let (img, _) = make("a.pdf", pdf, PictureRequest { page, ..PAGE }).unwrap();
+            assert!(near(img.get_pixel(100, 100), [255, 0, 0]) && near(img.get_pixel(300, 100), [255; 3]));
+        }
+    }
+
+    #[test]
+    fn basura_es_error() {
+        for name in ["a.pdf", "a.jpg", "a.heic", "a.webp"] {
+            for data in [&b""[..], b"no soy una imagen", &[0xff; 300]] {
+                assert!(make(name, data, PAGE).is_err(), "{name}");
+            }
+        }
+    }
+}

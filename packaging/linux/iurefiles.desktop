@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=IureFiles
+GenericName=File search
+GenericName[es]=Buscador de archivos
+Comment=Find your files by name and content
+Comment[es]=Encuentra tus archivos por nombre y contenido
+Exec=iurefiles
+Icon=iurefiles
+Terminal=false
+StartupNotify=true
+StartupWMClass=iurefiles
+Categories=Utility;FileTools;Office;
+Keywords=search;find;files;documents;pdf;
+Keywords[es]=buscar;encontrar;archivos;documentos;pdf;

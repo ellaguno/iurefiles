@@ -3,31 +3,37 @@
 Encuentra cualquier archivo de tus carpetas por nombre, tipo, fecha o contenido, **sin moverlo ni
 modificarlo**. Todo ocurre en tu equipo: ni el texto ni los nombres salen de él.
 
-> **Fase 0: prototipo de línea de comandos.** El índice guarda el texto de los documentos **sin
-> cifrar**. Úsalo solo con una carpeta de prueba o que no sea confidencial, y borra el índice al terminar.
+> **Fase 1.** Ya tiene ventana y el índice se guarda cifrado, pero es una versión temprana. Linux primero.
 
-El plan completo está en [docs/plan.md](docs/plan.md) y las mediciones en [docs/fase-0.md](docs/fase-0.md).
+El plan completo está en [docs/plan.md](docs/plan.md); las mediciones, en [docs/fase-1.md](docs/fase-1.md) y
+[docs/fase-0.md](docs/fase-0.md).
 
-## Uso
+## Instalar en Linux
+
+Con el paquete `iurefiles-linux-x86_64` de la última corrida de
+[CI](https://github.com/ellaguno/iurefiles/actions), descomprime y ejecuta `./instalar.sh`. O compila:
 
 ```bash
-cargo build --release
+cargo build --release -p iurefiles && packaging/linux/instalar.sh
+```
+
+Necesita un llavero (GNOME Keyring o KWallet). `instalar.sh --quitar` lo desinstala.
+
+## Teclado
+
+Se escribe directamente; las flechas recorren los resultados y Enter abre. Ctrl+K muestra todos los
+comandos con sus atajos.
+
+## Línea de comandos
+
+`iurefiles-cli` sirve para medir. Usa su propio índice, **sin cifrar**: solo con carpetas de prueba.
+
+```bash
+cargo run --release -p iurefiles-cli -- indexar ~/carpeta-de-prueba
 ```
 
 ```bash
-target/release/iurefiles-cli indexar ~/carpeta-de-prueba
-```
-
-```bash
-target/release/iurefiles-cli buscar contrato '"por escrito"' tipo:pdf carpeta:acme -borrador
-```
-
-```bash
-target/release/iurefiles-cli informe
-```
-
-```bash
-target/release/iurefiles-cli borrar --si
+cargo run --release -p iurefiles-cli -- buscar contrato '"por escrito"' tipo:pdf carpeta:acme -borrador
 ```
 
 - **Operadores:** `tipo:`, `nombre:`, `carpeta:`, `contenido:`, `antes:`, `despues:` y `estado:`; comillas
@@ -50,8 +56,12 @@ de red y los archivos que solo están en la nube se indexan por nombre, sin desc
 | `model` | Tipos comunes |
 | `scan` | Recorre carpetas y decide qué no entra |
 | `extract` | Saca el texto, en procesos separados con límite de tiempo y memoria |
+| `crypt` | Cifrado del índice |
 | `store` | Índice (redb y tantivy) y búsqueda |
-| `iurefiles-cli` | El programa |
+| `engine` | Indexación continua, vigilancia, búsqueda y miniaturas en segundo plano |
+| `ui` | La ventana |
+| `iurefiles` | La aplicación |
+| `iurefiles-cli` | Línea de comandos para medir |
 
 ## Licencia
 

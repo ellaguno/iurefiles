@@ -28,7 +28,16 @@ iurefiles-crypt = { path = "crates/crypt" }
 iurefiles-engine = { path = "crates/engine" }
 iurefiles-extract = { path = "crates/extract" }
 iurefiles-store = { path = "crates/store" }
+iurefiles-ui = { path = "crates/ui" }
 # Cifrado: las mismas versiones que IureDesk.
+# Interfaz: las versiones de la suite.
+egui = "0.37"
+eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "default_fonts"] }
+egui_kittest = "0.37"
+iurefficient-ui = { git = "https://github.com/ellaguno/iurefficient-ui", rev = "28a5779c040a3c78908fbcea637f70023e63b578" }
+keyring = { version = "3", default-features = false }
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "wayland"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 aes = "0.8"
 getrandom = "0.2"
 hmac = "0.12"
