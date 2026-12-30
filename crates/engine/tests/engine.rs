@@ -183,10 +183,10 @@ fn pausa_a_media_lectura() {
     let r = t.start_with(&format!("LENTO=1; {WORKER}"));
     r.engine.send(Command::Add(t.docs.clone()));
     r.until("empezar", |r| r.engine.status().done >= 2);
-    let start = Instant::now();
     r.engine.send(Command::Pause(true));
     r.until("pausar", |r| r.engine.status().paused == Some(Pause::User));
-    assert!(start.elapsed() < Duration::from_secs(3));
+    // Que se detuvo enseguida se ve en cuántos faltan, no en el reloj: al pausar se guarda lo leído,
+    // y eso tarda lo que tarde el disco.
     let left = r.engine.status().pending;
     assert!(left > 20, "{left}");
     // Lo leído antes de la pausa se guardó, y los nombres están todos.

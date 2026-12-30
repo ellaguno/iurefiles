@@ -11,15 +11,16 @@ El plan completo está en [docs/plan.md](docs/plan.md); las mediciones, en [docs
 
 ## Instalar en Linux
 
-Con el paquete `iurefiles-linux-x86_64` de la última corrida de
-[CI](https://github.com/ellaguno/iurefiles/actions), descomprime y ejecuta `./instalar.sh`. O compila:
+Desde [iureapps](https://github.com/ellaguno/iureapps), el lanzador de la suite, o con los paquetes de la
+[última versión](https://github.com/ellaguno/iurefiles/releases/latest): `.AppImage`, `.deb`, `.rpm` o
+`.tar.gz` (descomprime y ejecuta `./instalar.sh`). Los cambios están en [CHANGELOG.md](CHANGELOG.md). O compila:
 
 ```bash
 cargo build --release -p iurefiles && packaging/linux/instalar.sh
 ```
 
 Necesita un llavero (GNOME Keyring o KWallet) y, para el sonido, PipeWire, PulseAudio o ALSA (`pw-cat`, `pacat`
-o `aplay`). `instalar.sh --quitar` lo desinstala.
+o `aplay`). `instalar.sh --quitar` desinstala lo que puso `instalar.sh`.
 
 ## Teclado
 
