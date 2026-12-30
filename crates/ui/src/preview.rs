@@ -1,0 +1,554 @@
+//! Panel de la derecha: la página o imagen, los datos del archivo y su texto con lo buscado resaltado.
+
+use std::time::{Duration, Instant};
+
+use egui::{Context, RichText, TextureHandle, Ui, vec2};
+use iurefficient_ui::{Icon, icons, pick, segmented, theme};
+use iurefiles_engine::{Ask, Image, Row, Want, can_preview, can_read_now, can_view_now, is_indexed};
+use iurefiles_extract::view::{View, ViewKind};
+use iurefiles_media::can_play;
+use iurefiles_model::{Kind, Status};
+use iurefiles_store::Marks;
+
+use crate::app::Core;
+use crate::apps::Apps;
+use crate::commands::Cmd;
+use crate::doc::{Doc, only_first};
+use crate::media::Media;
+use crate::thumbs::texture;
+use crate::{kinds, text};
+
+/// Al recorrer la lista con las flechas no se pide la vista de cada archivo.
+const SETTLE: Duration = Duration::from_millis(120);
+const BLOCK: usize = 2000;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Tab {
+    #[default]
+    Page,
+    Text,
+}
+
+struct Body {
+    text: String,
+    /// Principio de cada bloque: dibujar un texto enorme de una sola vez detendría la ventana.
+    blocks: Vec<usize>,
+    body: String,
+    marks: Marks,
+    cut: bool,
+}
+
+#[derive(Default)]
+pub struct Preview {
+    /// Archivo a la vista y su fecha.
+    file: Option<(u64, i64)>,
+    since: Option<Instant>,
+    page: usize,
+    pages: usize,
+    /// Página y tamaño pedidos.
+    asked: Option<(usize, u32)>,
+    shown: Option<(usize, TextureHandle)>,
+    error: bool,
+    tab: Tab,
+    asked_body: Option<String>,
+    body: Option<Body>,
+    /// Coincidencia a la que se saltó, y si falta desplazarse hasta ella.
+    mark: usize,
+    jump: bool,
+    media: Media,
+    /// El archivo por su contenido, si se muestra así, y si ya se pidió.
+    doc: Option<Doc>,
+    asked_doc: bool,
+    /// El usuario eligió la pestaña para este archivo.
+    chose: bool,
+    /// El usuario aceptó descargarlo de la red para verlo.
+    fetch: bool,
+}
+
+impl Preview {
+    pub fn image(&mut self, ctx: &Context, id: u64, page: usize, px: u32, image: Result<Option<Image>, String>) {
+        if self.file.is_none_or(|f| f.0 != id) || self.asked != Some((page, px)) {
+            return;
+        }
+        match image {
+            Ok(Some(i)) => {
+                self.pages = i.pages;
+                self.shown = Some((page, texture(ctx, "vista", &i)));
+                self.error = false;
+            }
+            Ok(None) => self.asked = None,
+            Err(_) => self.error = true,
+        }
+    }
+
+    pub fn body(&mut self, text: &str, id: u64, body: String, marks: Marks, cut: bool) {
+        if self.file.is_none_or(|f| f.0 != id) || self.asked_body.as_deref() != Some(text) {
+            return;
+        }
+        (self.mark, self.jump) = (0, !marks.is_empty());
+        self.body = Some(Body { text: text.into(), blocks: blocks(&body, &marks), body, marks, cut });
+    }
+
+    /// El texto de un archivo que no está en el índice.
+    pub fn loose_text(&mut self, id: u64, body: String, failed: bool) {
+        if self.file.is_none_or(|f| f.0 != id) {
+            return;
+        }
+        self.error |= failed;
+        let marks = Marks::new();
+        self.body = Some(Body { text: String::new(), blocks: blocks(&body, &marks), body, marks, cut: false });
+    }
+
+    pub fn doc(&mut self, id: u64, view: Option<Box<View>>, failed: bool) {
+        if self.file.is_none_or(|f| f.0 != id) {
+            return;
+        }
+        match view {
+            Some(v) => self.doc = Some(Doc::new(v)),
+            None => {
+                self.asked_doc = failed;
+                self.error |= failed;
+            }
+        }
+    }
+
+    /// Dibuja el panel. Devuelve el comando que pidió el usuario.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        row: &Row,
+        query: &str,
+        core: &Core,
+        apps: &mut Apps,
+        volume: &mut u8,
+    ) -> Option<Cmd> {
+        let file = (row.rec.id, row.rec.mtime);
+        if self.file != Some(file) {
+            *self = Self { file: Some(file), since: Some(Instant::now()), tab: self.tab, ..Self::default() };
+        }
+        let settled = self.since.is_none_or(|t| t.elapsed() >= SETTLE);
+        if !settled {
+            ui.ctx().request_repaint_after(SETTLE);
+        }
+        let cmd = self.header(ui, row, apps);
+        if row.dir {
+            return cmd;
+        }
+        let mut row = row.clone();
+        if row.rec.remote && {
+            let r = local(&row);
+            can_play(&r.ext) || can_preview(&r) || can_read_now(&r) || can_view_now(&r)
+        } {
+            if !self.fetch {
+                let label = pick("Download to preview", "Descargar para verlo aquí");
+                self.fetch = ui.button(label).clicked();
+                return cmd;
+            }
+            row.rec = local(&row);
+        }
+        let row = &row;
+        if can_play(&row.rec.ext) {
+            self.media_ui(ui, row, core, settled, volume);
+            return cmd;
+        }
+        // Si el lector no pudo, queda el texto del índice.
+        if can_view_now(&row.rec) && !(self.error && row.rec.status == Status::Leido) {
+            self.doc_ui(ui, row, query, core, settled);
+            return cmd;
+        }
+        let (page, body) = (can_preview(&row.rec), row.rec.status == Status::Leido || can_read_now(&row.rec));
+        if page && body {
+            let mut i = usize::from(self.tab == Tab::Text);
+            if segmented(ui, &mut i, &[(0, pick("Page", "Página")), (1, pick("Text", "Texto"))]).changed() {
+                self.tab = if i == 1 { Tab::Text } else { Tab::Page };
+            }
+            ui.add_space(4.0);
+        }
+        if page && (!body || self.tab == Tab::Page) {
+            self.page_ui(ui, row, core, settled);
+        } else if body {
+            self.text_ui(ui, row, query, core, settled);
+        }
+        cmd
+    }
+
+    fn header(&self, ui: &mut Ui, row: &Row, apps: &mut Apps) -> Option<Cmd> {
+        let c = theme::colors(ui);
+        let mut cmd = None;
+        let name = row.name();
+        ui.add(egui::Label::new(RichText::new(name).font(theme::semibold_font(ui.ctx(), 15.0))).wrap());
+        let date = text::full_date(row.rec.mtime);
+        let facts = if row.dir {
+            format!("{} · {date}", pick("Folder", "Carpeta"))
+        } else {
+            let what = match (&self.doc, row.rec.size) {
+                (Some(d), _) => d.facts(),
+                (None, 0) => pick("Empty file", "Archivo vacío").into(),
+                _ => text::file_label(&row.rec),
+            };
+            format!("{what} · {} · {date}", text::size(row.rec.size))
+        };
+        ui.label(RichText::new(facts).font(theme::small_font(ui.ctx())).color(c.text_muted));
+        let path = RichText::new(text::short_path(&row.path)).font(theme::small_font(ui.ctx())).color(c.text_muted);
+        ui.add(egui::Label::new(path).wrap().selectable(true));
+        let known = is_indexed(&row.rec) || row.rec.remote && !row.dir;
+        if let Some(why) = text::why_no_text(&row.rec).filter(|_| known) {
+            ui.label(RichText::new(why).font(theme::small_font(ui.ctx())).color(c.text_muted).italics());
+        }
+        if !row.dir {
+            self.app_ui(ui, row, apps);
+        }
+        ui.horizontal(|ui| {
+            if ui.button(Cmd::Open.label()).clicked() {
+                cmd = Some(Cmd::Open);
+            }
+            for x in [Cmd::Reveal, Cmd::CopyPath] {
+                if icons::icon_button(ui, x.icon(), x.label(), true).clicked() {
+                    cmd = Some(x);
+                }
+            }
+        });
+        ui.add_space(6.0);
+        cmd
+    }
+
+    /// Con qué programa se abre, con su icono.
+    fn app_ui(&self, ui: &mut Ui, row: &Row, apps: &mut Apps) {
+        if !crate::apps::KNOWS {
+            return;
+        }
+        let known = matches!(row.rec.kind, Kind::Texto | Kind::Codigo);
+        let text = self.doc.as_ref().map_or(known, |d| d.view.kind != ViewKind::Binario);
+        // Lo que se va a mirar por su contenido espera a saber qué es.
+        let waiting = !known && self.doc.is_none() && !self.error && can_view_now(&row.rec);
+        let Some(app) = (!waiting).then(|| apps.of(ui.ctx(), row.name(), &row.rec.ext, text)).flatten() else {
+            return;
+        };
+        let c = theme::colors(ui);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let label = match &app {
+                Some(a) => {
+                    if a.icon.is_some() {
+                        let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                        a.paint(ui.painter(), r);
+                    }
+                    format!("{} {}", pick("Opens with", "Se abre con"), a.name)
+                }
+                None => pick("No app is associated with it", "Ninguna aplicación asociada").into(),
+            };
+            ui.label(RichText::new(label).font(theme::small_font(ui.ctx())).color(c.text_muted));
+        });
+        ui.add_space(4.0);
+    }
+
+    fn doc_ui(&mut self, ui: &mut Ui, row: &Row, query: &str, core: &Core, settled: bool) {
+        if settled && !self.asked_doc {
+            self.asked_doc = true;
+            core.previews.ask(&row.path, &row.rec, Want::View);
+        }
+        if self.error {
+            ui.label(pick("It could not be read.", "No se pudo leer."));
+            return;
+        }
+        let Some(kind) = self.doc.as_ref().map(|d| d.view.kind) else {
+            ui.vertical_centered(|ui| {
+                ui.add_space(40.0);
+                ui.add(egui::Spinner::new());
+            });
+            return;
+        };
+        let read = row.rec.status == Status::Leido;
+        match kind {
+            ViewKind::Binario => {
+                if let Some(d) = &self.doc {
+                    d.binary(ui);
+                }
+            }
+            ViewKind::Texto => self.text_ui(ui, row, query, core, settled),
+            ViewKind::Markdown => {
+                // Lo buscado se resalta en el texto; ahí se empieza si se llegó buscando.
+                let first = if query.trim().is_empty() { 0 } else { 1 };
+                let mut i = if self.chose { usize::from(self.tab == Tab::Text) } else { first };
+                let tabs = [(0, pick("Formatted", "Con formato")), (1, pick("Text", "Texto"))];
+                if segmented(ui, &mut i, &tabs).changed() {
+                    (self.tab, self.chose) = (if i == 1 { Tab::Text } else { Tab::Page }, true);
+                }
+                ui.add_space(6.0);
+                if i == 1 {
+                    self.text_ui(ui, row, query, core, settled);
+                } else if let Some(d) = &mut self.doc {
+                    d.markdown(ui);
+                }
+            }
+            ViewKind::Codigo => {
+                if read && settled && !query.trim().is_empty() && self.asked_body.as_deref() != Some(query) {
+                    self.asked_body = Some(query.into());
+                    core.finder.ask(Ask::Body { text: query.into(), id: row.rec.id });
+                }
+                let Some(doc) = self.doc.as_ref() else { return };
+                let marks = self.body.as_ref().map(|b| same_marks(b, &doc.view.text)).unwrap_or_default();
+                let n = marks.len();
+                if n > 0 {
+                    self.marks_bar(ui, n);
+                    ui.add_space(4.0);
+                }
+                let go = marks.get(self.mark).map(|m| m.start).filter(|_| self.jump);
+                self.jump &= go.is_none();
+                if let Some(d) = &self.doc {
+                    d.code(ui, &marks, go);
+                    if d.view.cut {
+                        ui.label(RichText::new(only_first()).color(theme::colors(ui).text_muted).italics());
+                    }
+                }
+            }
+        }
+    }
+
+    fn marks_bar(&mut self, ui: &mut Ui, n: usize) {
+        let mut go = 0isize;
+        ui.horizontal(|ui| {
+            ui.label(format!("{} {} {n}", self.mark + 1, pick("of", "de")));
+            if icons::icon_button(ui, Icon::ChevronUp, pick("Previous match", "Coincidencia anterior"), n > 1).clicked()
+            {
+                go = -1;
+            }
+            if icons::icon_button(ui, Icon::ChevronDown, pick("Next match", "Coincidencia siguiente"), n > 1).clicked()
+            {
+                go = 1;
+            }
+        });
+        if go != 0 {
+            self.mark = (self.mark + n).saturating_add_signed(go) % n;
+            self.jump = true;
+        }
+    }
+
+    fn media_ui(&mut self, ui: &mut Ui, row: &Row, core: &Core, settled: bool, volume: &mut u8) {
+        if !settled {
+            return;
+        }
+        if can_preview(&row.rec) && self.asked.is_none() {
+            let px = 1024;
+            self.asked = Some((0, px));
+            core.previews.ask(&row.path, &row.rec, Want::Page { page: 0, px });
+        }
+        let poster = self.shown.as_ref().map(|(_, t)| t);
+        // Hay videos con extensión de audio y al revés, pero el panel sigue al nombre.
+        let kind = if row.rec.kind == Kind::Audio { Kind::Audio } else { Kind::Video };
+        self.media.show(ui, std::path::Path::new(&row.path), kind, poster, &core.media, volume);
+    }
+
+    fn page_ui(&mut self, ui: &mut Ui, row: &Row, core: &Core, settled: bool) {
+        if self.pages > 1 {
+            ui.horizontal(|ui| {
+                if icons::icon_button(ui, Icon::ChevronLeft, pick("Previous page", "Página anterior"), self.page > 0)
+                    .clicked()
+                {
+                    self.page -= 1;
+                }
+                ui.label(format!("{} {} {}", self.page + 1, pick("of", "de"), self.pages));
+                let more = self.page + 1 < self.pages;
+                if icons::icon_button(ui, Icon::ChevronRight, pick("Next page", "Página siguiente"), more).clicked() {
+                    self.page += 1;
+                }
+            });
+        }
+        let width = ui.available_width();
+        // Por escalones, para no volver a dibujar la página con cada movimiento del divisor.
+        let px = (((width * ui.ctx().pixels_per_point() / 256.0).ceil() as u32) * 256).clamp(512, 2048);
+        let want = (self.page, px);
+        if settled && self.asked != Some(want) {
+            self.asked = Some(want);
+            self.error = false;
+            core.previews.ask(&row.path, &row.rec, Want::Page { page: self.page, px });
+        }
+        if self.error {
+            ui.label(pick("It could not be drawn here.", "No se pudo dibujar aquí."));
+            return;
+        }
+        match &self.shown {
+            Some((page, t)) => {
+                let same = *page == self.page;
+                egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(("pagina", self.page)).show(
+                    ui,
+                    |ui| {
+                        let s = t.size_vec2() / ui.ctx().pixels_per_point();
+                        let k = (ui.available_width() / s.x).min(1.0);
+                        let tint = if same { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(120) };
+                        ui.vertical_centered(|ui| {
+                            ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), s * k)).tint(tint))
+                        });
+                    },
+                );
+            }
+            None => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(40.0);
+                    ui.add(egui::Spinner::new());
+                });
+            }
+        }
+    }
+
+    fn text_ui(&mut self, ui: &mut Ui, row: &Row, query: &str, core: &Core, settled: bool) {
+        if settled && self.asked_body.as_deref() != Some(query) {
+            self.asked_body = Some(query.into());
+            if let Some(d) = self.doc.as_ref().filter(|_| row.rec.status != Status::Leido) {
+                let (body, marks) = (d.view.text.clone(), Marks::new());
+                self.body =
+                    Some(Body { text: String::new(), blocks: blocks(&body, &marks), body, marks, cut: d.view.cut });
+            } else if can_read_now(&row.rec) {
+                if self.body.is_none() {
+                    core.previews.ask(&row.path, &row.rec, Want::Text);
+                }
+            } else {
+                core.finder.ask(Ask::Body { text: query.into(), id: row.rec.id });
+            }
+        }
+        let Some(b) = &self.body else {
+            return;
+        };
+        let c = theme::colors(ui);
+        let n = b.marks.len();
+        if n > 0 && !b.text.trim().is_empty() {
+            self.marks_bar(ui, n);
+        }
+        let Some(b) = &self.body else {
+            return;
+        };
+        let at = b.marks.get(self.mark).map(|m| m.start).filter(|_| self.jump);
+        let d = theme::density(ui.ctx());
+        let (font, strong) = (theme::body_font(ui.ctx()), theme::semibold_font(ui.ctx(), d.body_size()));
+        let mut jumped = false;
+        let id = (row.rec.id, "texto");
+        egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(id).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            let width = ui.available_width();
+            for (i, from) in b.blocks.iter().enumerate() {
+                let to = b.blocks.get(i + 1).copied().unwrap_or(b.body.len());
+                let key = ui.scope_id().with(("alto", i, width.to_bits(), b.body.len()));
+                let here = at.is_some_and(|a| a >= *from && a < to);
+                // El alto se recuerda para no acomodar los bloques que no se ven.
+                let known: Option<f32> = ui.data(|d| d.get_temp(key));
+                let top = ui.cursor().min;
+                if let Some(h) = known {
+                    let r = egui::Rect::from_min_size(top, vec2(width, h));
+                    if !here && !ui.is_rect_visible(r) {
+                        ui.allocate_space(vec2(width, h));
+                        continue;
+                    }
+                }
+                let marks: Marks = b
+                    .marks
+                    .iter()
+                    .skip_while(|m| m.start < *from)
+                    .take_while(|m| m.start < to)
+                    .map(|m| m.start - from..m.end - from)
+                    .collect();
+                let piece = b.body.get(*from..to).unwrap_or_default();
+                let mut job =
+                    text::highlighted(piece.trim_end_matches('\n'), &marks, &font, &strong, c.text, kinds::mark(&c));
+                job.wrap.max_width = width;
+                let galley = ui.painter().layout_job(job);
+                let h = galley.size().y;
+                ui.data_mut(|d| d.insert_temp(key, h));
+                if let Some(a) = at.filter(|_| here) {
+                    let chars = piece.get(..a - from).map_or(0, |s| s.chars().count());
+                    let cur = galley.pos_from_cursor(egui::text::CCursor::new(chars));
+                    ui.scroll_to_rect(cur.translate(top.to_vec2()), Some(egui::Align::Center));
+                    jumped = true;
+                }
+                ui.add(egui::Label::new(galley).selectable(true));
+            }
+            if b.cut {
+                ui.add_space(8.0);
+                ui.label(RichText::new(only_first()).color(c.text_muted).italics());
+            }
+        });
+        if jumped {
+            self.jump = false;
+        }
+    }
+}
+
+/// Lo buscado, con las posiciones del texto que se muestra: el del índice conserva los saltos de Windows.
+/// Vacío si el archivo cambió desde que se leyó.
+fn same_marks(b: &Body, shown: &str) -> Marks {
+    let mut out = Marks::new();
+    let mut returns = b.body.match_indices("\r\n").map(|(i, _)| i).peekable();
+    let mut less = 0;
+    for m in &b.marks {
+        while returns.next_if(|i| *i < m.start).is_some() {
+            less += 1;
+        }
+        let (from, to) = (m.start - less, m.end - less);
+        let same = b.body.get(m.clone()).is_some_and(|t| t.contains('\r') || shown.get(from..to) == Some(t));
+        if to > shown.len() || !same {
+            break;
+        }
+        out.push(from..to);
+    }
+    out
+}
+
+/// Los datos del archivo como si ya no hiciera falta descargarlo.
+fn local(row: &Row) -> iurefiles_model::FileRecord {
+    iurefiles_model::FileRecord { remote: false, ..row.rec.clone() }
+}
+
+/// Dónde empieza cada bloque: en un salto de línea o, si no lo hay, en un espacio; nunca dentro de
+/// una coincidencia.
+fn blocks(body: &str, marks: &Marks) -> Vec<usize> {
+    let mut out = vec![0];
+    let (mut from, mut space) = (0, None);
+    let mut marks = marks.iter().peekable();
+    for (i, ch) in body.char_indices() {
+        while marks.peek().is_some_and(|m| m.end <= i) {
+            marks.next();
+        }
+        if !ch.is_whitespace() || marks.peek().is_some_and(|m| m.start <= i) {
+            continue;
+        }
+        let end = i + ch.len_utf8();
+        if ch == '\n' && end - from >= BLOCK || end - from >= BLOCK * 2 {
+            space = Some(end);
+        }
+        if let Some(s) = space.take()
+            && s < body.len()
+        {
+            out.push(s);
+            from = s;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marcas_con_saltos_de_windows() {
+        let of = |body: &str, marks: &[(usize, usize)]| {
+            let marks = marks.iter().map(|m| m.0..m.1).collect();
+            Body { text: "x".into(), blocks: vec![0], body: body.into(), marks, cut: false }
+        };
+        let b = of("uno\r\ndos\r\ndos", &[(5, 8), (10, 13)]);
+        assert_eq!(same_marks(&b, "uno\ndos\ndos"), [4..7, 8..11]);
+        assert!(same_marks(&b, "otro contenido").is_empty(), "el archivo cambió");
+    }
+
+    #[test]
+    fn bloques() {
+        assert_eq!(blocks("", &vec![]), [0]);
+        assert_eq!(blocks("corto\ny ya", &vec![]), [0]);
+        let lines = "una línea más\n".repeat(1000);
+        let b = blocks(&lines, &vec![]);
+        assert!(b.len() > 5 && b.iter().all(|i| *i == 0 || lines[..*i].ends_with('\n')));
+        // Sin saltos corta en espacios; una frase marcada queda entera.
+        let long = "ñu ".repeat(3000);
+        let b = blocks(&long, &std::iter::once(3990..4030).collect());
+        assert!(b.len() > 1 && b.iter().all(|i| !(3990 < *i && *i < 4030)), "{b:?}");
+    }
+}

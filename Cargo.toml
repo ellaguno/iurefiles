@@ -1,0 +1,102 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+repository = "https://github.com/ellaguno/iurefiles"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+
+[workspace.dependencies]
+iurefiles-media = { path = "crates/media" }
+iurefiles-model = { path = "crates/model" }
+iurefiles-scan = { path = "crates/scan" }
+iurefiles-crypt = { path = "crates/crypt" }
+iurefiles-engine = { path = "crates/engine" }
+iurefiles-extract = { path = "crates/extract" }
+iurefiles-store = { path = "crates/store" }
+iurefiles-ui = { path = "crates/ui" }
+# Cifrado: las mismas versiones que IureDesk.
+# Interfaz: las versiones de la suite.
+egui = "0.37"
+eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "default_fonts"] }
+egui_kittest = "0.37"
+iurefficient-ui = { git = "https://github.com/ellaguno/iurefficient-ui", rev = "a0cce70823ed294e6432ca5bc6fe53159e9ad333" }
+keyring = { version = "3", default-features = false }
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "wayland"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+aes = "0.8"
+getrandom = "0.2"
+hmac = "0.12"
+sha2 = "0.10"
+zeroize = "1"
+proptest = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive", "env"] }
+base64 = "0.22"
+craft-heif = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+# Audio y video: del mismo commit que craft-heif. Decodificadores en Rust, sin ffmpeg.
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df", default-features = false, features = ["decode"] }
+craft-media = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df", default-features = false, features = ["isobmff", "matroska"] }
+craft-video = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df", default-features = false, features = ["h264-decode", "hevc-decode", "vp8-decode", "vp9-decode", "av1-decode", "mjpeg", "threads"] }
+cpal = "0.18"
+directories = "6"
+encoding_rs = "0.8"
+ignore = "0.4"
+# Sin AVIF: su decodificador es C.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+landlock = "0.4"
+notify = "9"
+# Ver código y Markdown. Las mismas piezas que IureEditor, y las gramáticas que le faltan a syntect.
+pulldown-cmark = { version = "0.13", default-features = false }
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
+# Iconos de aplicaciones de Linux.
+resvg = { version = "0.48", default-features = false }
+windows-registry = "0.6"
+quick-xml = "0.43"
+pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
+# Mismas versiones mayores que IureDesk (redb, no SQLite; tantivy sin zstd, que es C).
+redb = "4"
+tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
+rustix = { version = "1", features = ["process", "thread"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+# Los extractores, sin optimizar, son demasiado lentos para probarlos.
+[profile.dev.package."*"]
+opt-level = 2
+
+# PdfCraft (MIT u Apache-2.0) no está en crates.io y cambia a diario: commit fijo. Los parches son
+# los mismos que usa su propio repositorio en ese commit; al subir uno se suben todos.
+[patch.crates-io]
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+lopdf = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
+vello_common = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
+vello_cpu = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }

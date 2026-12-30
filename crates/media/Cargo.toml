@@ -1,0 +1,26 @@
+[package]
+name = "iurefiles-media"
+description = "Reproduce audio y video: decodifica en un proceso aparte, en Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-audio = { workspace = true }
+craft-media = { workspace = true }
+craft-video = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# En Linux el sonido va a la herramienta del sistema: cpal arrastraría alsa-sys (C).
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

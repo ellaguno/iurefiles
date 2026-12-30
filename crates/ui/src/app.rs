@@ -1,0 +1,1382 @@
+//! La ventana: búsqueda, filtros, resultados y vista previa.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use egui::{Align, Context, Key, KeyboardShortcut, Layout, Modifiers, PointerButton, RichText, Ui, vec2};
+use iurefficient_ui::fonts::{self, FontChoice};
+use iurefficient_ui::list::{Column, ListState, ListView, SortDir};
+use iurefficient_ui::palette::CommandPalette;
+use iurefficient_ui::split::{self, PaneKind};
+use iurefficient_ui::window::{self, WindowChrome};
+use iurefficient_ui::{
+    Banner, Density, EmptyState, Icon, Lang, SearchField, Severity, ThemeMode, Toasts, icons, lang, pick,
+    primary_button, system, theme,
+};
+use iurefiles_engine::passes::ReadOptions;
+use iurefiles_engine::{
+    Answer, Ask, Command, Engine, Finder, Listing, Look, Options, Pause, Phase, Previews, Row, SourceError, Status,
+    Wake, Want,
+};
+use iurefiles_media::Launch;
+use iurefiles_model::Kind;
+use iurefiles_store::{Marks, Search, Sort, Store};
+use serde::{Deserialize, Serialize};
+
+use crate::apps::Apps;
+use crate::commands::{self, Cmd};
+use crate::pane::{self, Rgb};
+use crate::preview::Preview;
+use crate::settings::SettingsPage;
+use crate::sidebar::Known;
+use crate::thumbs::Thumbs;
+use crate::{desktop, header, kinds, text};
+
+/// Resultados que se listan; el total sí se cuenta completo.
+const MAX_ROWS: usize = 2000;
+/// Mientras se indexa, los resultados a la vista no se rehacen más seguido que esto.
+const REFRESH: Duration = Duration::from_secs(2);
+/// Cada cuánto se vuelve a mirar la carpeta abierta; menos seguido si está en la red.
+const LOOK_AGAIN: Duration = Duration::from_secs(3);
+const LOOK_AGAIN_REMOTE: Duration = Duration::from_secs(20);
+/// Carpetas que se recuerdan para «Atrás».
+const MAX_BACK: usize = 100;
+const PREFS: &str = "interfaz";
+
+/// El índice abierto y lo que trabaja sobre él.
+pub struct Core {
+    pub engine: Engine,
+    pub finder: Finder,
+    pub previews: Previews,
+    pub store: Arc<Store>,
+    /// Cómo arrancar el reproductor.
+    pub media: Launch,
+}
+
+impl Core {
+    pub fn start(store: Store, own: &Path, read: ReadOptions, media: Launch, wake: Wake) -> std::io::Result<Self> {
+        let store = Arc::new(store);
+        let worker = read.worker.clone();
+        let op = Options { read, own: own.to_path_buf(), watch: true };
+        Ok(Self {
+            engine: Engine::start(Arc::clone(&store), op, Arc::clone(&wake))?,
+            finder: Finder::start(Arc::clone(&store), Arc::clone(&wake))?,
+            previews: Previews::start(Arc::clone(&store), worker, wake)?,
+            store,
+            media,
+        })
+    }
+}
+
+/// Por qué no se pudo abrir el índice.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Blocked {
+    /// El sistema no tiene llavero, o no contestó.
+    NoKeyring(String),
+    /// Hay un índice cifrado, pero su llave ya no está.
+    LostKey,
+    /// Otra ventana lo tiene abierto.
+    InUse,
+    /// Es de una versión anterior: hay que rehacerlo.
+    OldVersion,
+    Other(String),
+}
+
+/// Lo que pone el programa: dónde está el índice y su llave.
+pub trait Host: Send + Sync {
+    /// Puede tardar: el llavero quizá le pide su contraseña al usuario.
+    fn open(&self, wake: Wake) -> Result<Core, Blocked>;
+    /// Borra el índice y su llave. Se llama con el índice cerrado.
+    fn wipe(&self) -> Result<(), String>;
+    fn index_dir(&self) -> PathBuf;
+}
+
+enum State {
+    Opening(Receiver<Result<Core, Blocked>>),
+    Blocked(Blocked),
+    Ready(Box<Main>),
+}
+
+pub struct FilesApp {
+    host: Arc<dyn Host>,
+    state: Option<State>,
+    /// Búsqueda con la que se abre.
+    initial: String,
+    /// Botones y bordes de la ventana, si no los pone el sistema.
+    chrome: Option<WindowChrome>,
+}
+
+impl FilesApp {
+    pub fn new(host: Arc<dyn Host>, initial: String) -> Self {
+        Self { host, state: None, initial, chrome: None }
+    }
+
+    /// La ventana se abrió sin la barra del sistema: su lugar lo ocupa la cabecera.
+    pub fn with_chrome(mut self, chrome: WindowChrome) -> Self {
+        self.chrome = Some(chrome);
+        self
+    }
+
+    /// Se llama desde `eframe::App::raw_input_hook`.
+    pub fn raw_input_hook(ctx: &Context, raw: &mut egui::RawInput) {
+        window::release_after_os_drag(ctx, raw);
+    }
+
+    fn open(&self, ctx: &Context) -> State {
+        self.in_background(ctx, |host, wake| host.open(wake))
+    }
+
+    /// Borra el índice y abre uno nuevo, cuando ya nadie use el anterior (`old`).
+    fn wipe(&self, ctx: &Context, old: Option<Core>) -> State {
+        self.in_background(ctx, move |host, wake| {
+            let left = old.map(|c| Arc::downgrade(&c.store));
+            // Los hilos de búsqueda y vistas terminan lo que tengan a la mitad.
+            let limit = Instant::now() + Duration::from_secs(10);
+            while left.as_ref().is_some_and(|s| s.strong_count() > 0) && Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            host.wipe().map_err(Blocked::Other)?;
+            host.open(wake)
+        })
+    }
+
+    fn in_background(
+        &self,
+        ctx: &Context,
+        work: impl FnOnce(&dyn Host, Wake) -> Result<Core, Blocked> + Send + 'static,
+    ) -> State {
+        let (tx, rx) = channel();
+        let (host, ctx) = (Arc::clone(&self.host), ctx.clone());
+        std::thread::spawn(move || {
+            let c = ctx.clone();
+            let _ = tx.send(work(&*host, Arc::new(move || c.request_repaint())));
+            ctx.request_repaint();
+        });
+        State::Opening(rx)
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let state = match self.state.take() {
+            Some(s) => s,
+            None => {
+                system::watch_system_theme(&ctx);
+                // El tamaño del texto se elige en los ajustes; las teclas de zoom lo desharían.
+                ctx.options_mut(|o| o.zoom_with_keyboard = false);
+                fonts::install_choice(&ctx, &FontChoice::Bundled);
+                theme::apply(&ctx, ThemeMode::System, Density::Compact);
+                self.open(&ctx)
+            }
+        };
+        theme::refresh(&ctx);
+        if !matches!(state, State::Ready(_)) {
+            // Aunque no haya índice, la ventana se tiene que poder mover y cerrar.
+            header::show(ui, self.chrome.as_ref(), None, |_| {}, |_| {});
+        }
+        self.state = Some(match state {
+            State::Opening(rx) => match rx.try_recv() {
+                Ok(Ok(core)) => {
+                    let text = std::mem::take(&mut self.initial);
+                    let m = Main::new(&ctx, core, self.host.index_dir(), text, self.chrome.clone());
+                    ctx.request_repaint();
+                    State::Ready(Box::new(m))
+                }
+                Ok(Err(b)) => State::Blocked(b),
+                Err(TryRecvError::Disconnected) => State::Blocked(Blocked::Other("se detuvo al abrir".into())),
+                Err(TryRecvError::Empty) => {
+                    split::center(ui, PaneKind::Content, |ui| {
+                        EmptyState::new(Icon::Lock, pick("Opening your index…", "Abriendo tu índice…"))
+                            .body(pick(
+                                "Your system may ask you to unlock its keyring.",
+                                "Quizá tu sistema te pida desbloquear su llavero.",
+                            ))
+                            .show(ui)
+                    });
+                    State::Opening(rx)
+                }
+            },
+            State::Blocked(b) => self.blocked(ui, b),
+            State::Ready(mut m) => {
+                m.ui(ui);
+                if m.wipe { self.wipe(&ctx, Some(m.core)) } else { State::Ready(m) }
+            }
+        });
+        if let Some(c) = &self.chrome
+            && !matches!(&self.state, Some(State::Ready(m)) if m.prefs.native_frame)
+        {
+            window::frame(ui, c, egui::Id::unique("iurefiles-marco"));
+        }
+    }
+
+    fn blocked(&self, ui: &mut Ui, b: Blocked) -> State {
+        let (title, body) = match &b {
+            Blocked::NoKeyring(_) => (
+                pick("The system keyring did not answer", "El llavero del sistema no contestó"),
+                pick(
+                    "IureFiles keeps the key of your index there. Without it nothing is indexed, so your documents’ text is never stored unprotected. On Linux, install or unlock GNOME Keyring or KWallet.",
+                    "IureFiles guarda ahí la llave de tu índice. Sin él no indexa nada, para no dejar sin protección el texto de tus documentos. En Linux, instala o desbloquea GNOME Keyring o KWallet.",
+                ),
+            ),
+            Blocked::LostKey => (
+                pick("The key of your index is missing", "Falta la llave de tu índice"),
+                pick(
+                    "It is no longer in the system keyring, so the index cannot be opened. Your files are intact: you can delete the index and build it again.",
+                    "Ya no está en el llavero del sistema y el índice no se puede abrir. Tus archivos están intactos: puedes borrar el índice y rehacerlo.",
+                ),
+            ),
+            Blocked::InUse => (
+                pick("IureFiles is already open", "IureFiles ya está abierto"),
+                pick("Another window is using your index.", "Otra ventana está usando tu índice."),
+            ),
+            Blocked::OldVersion => (
+                pick("The index has to be rebuilt", "Hay que rehacer el índice"),
+                pick(
+                    "It was created by a different version of IureFiles. Your files are intact.",
+                    "Se creó con otra versión de IureFiles. Tus archivos están intactos.",
+                ),
+            ),
+            Blocked::Other(_) => (pick("The index could not be opened", "No se pudo abrir el índice"), ""),
+        };
+        let mut next = None;
+        split::center(ui, PaneKind::Content, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(ui.available_width().min(460.0));
+                ui.add_space((ui.available_height() / 3.0).max(16.0));
+                let c = theme::colors(ui);
+                let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
+                icons::paint(ui.painter(), r, Icon::Lock, c.text_muted, c.accent);
+                ui.add_space(8.0);
+                ui.heading(title);
+                ui.add_space(4.0);
+                ui.label(RichText::new(body).color(c.text_muted));
+                if let Blocked::NoKeyring(e) | Blocked::Other(e) = &b {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(e).small().color(c.text_muted));
+                }
+                ui.add_space(12.0);
+                let wipe = matches!(b, Blocked::LostKey | Blocked::OldVersion);
+                if wipe
+                    && primary_button(
+                        ui,
+                        pick("Delete the index and start again", "Borrar el índice y empezar de nuevo"),
+                    )
+                    .clicked()
+                {
+                    next = Some(self.wipe(ui.ctx(), None));
+                }
+                if ui.button(pick("Try again", "Volver a intentar")).clicked() {
+                    next = Some(self.open(ui.ctx()));
+                }
+            });
+        });
+        next.unwrap_or(State::Blocked(b))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum View {
+    #[default]
+    List,
+    Grid,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    pub theme: String,
+    pub density: String,
+    /// `es`, `en` o vacío: el del sistema.
+    pub lang: String,
+    pub view: View,
+    pub preview: bool,
+    /// Como la escribe [`FontChoice::key`].
+    pub font: String,
+    pub text_pct: u32,
+    pub crisp: bool,
+    pub accent: Rgb,
+    pub sidebar_color: Rgb,
+    pub header_color: Rgb,
+    pub list_color: Rgb,
+    pub preview_color: Rgb,
+    /// Con la barra de título del sistema.
+    pub native_frame: bool,
+    /// Secciones plegadas de la barra lateral.
+    pub collapsed: Vec<String>,
+    pub hidden: bool,
+    pub volume: u8,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            theme: ThemeMode::System.key().into(),
+            density: Density::Compact.key().into(),
+            lang: String::new(),
+            view: View::List,
+            preview: true,
+            font: FontChoice::Bundled.key(),
+            text_pct: 100,
+            crisp: false,
+            accent: None,
+            sidebar_color: None,
+            header_color: None,
+            list_color: None,
+            preview_color: None,
+            native_frame: false,
+            collapsed: Vec::new(),
+            hidden: false,
+            volume: 80,
+        }
+    }
+}
+
+impl Prefs {
+    /// `old`: lo que ya estaba puesto. Cambiar la letra cuesta; no se repite sin motivo.
+    fn apply(&self, ctx: &Context, old: Option<&Prefs>) {
+        if old.is_none_or(|o| o.font != self.font || o.crisp != self.crisp) {
+            fonts::set_crisp_text(ctx, self.crisp);
+            fonts::install_choice(ctx, &FontChoice::from_key(&self.font));
+        }
+        system::set_text_scale(ctx, self.text_pct.clamp(80, 150) as f32 / 100.0);
+        theme::set_accent(ctx, self.accent.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b)));
+        lang::set_lang(match self.lang.as_str() {
+            "es" => Lang::Es,
+            "en" => Lang::En,
+            _ => lang::detect(),
+        });
+        theme::apply(
+            ctx,
+            ThemeMode::from_key(&self.theme),
+            Density::from_key(&self.density).unwrap_or(Density::Compact),
+        );
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Page {
+    Search,
+    Settings,
+}
+
+/// Lo que hay en la lista: el resultado de una búsqueda, o el contenido de una carpeta (`look`).
+struct Found {
+    search: Search,
+    look: Option<Look>,
+    total: usize,
+    rows: Vec<Row>,
+    took: Duration,
+}
+
+pub(crate) enum Confirm {
+    Forget(PathBuf),
+    Wipe,
+}
+
+pub(crate) struct Main {
+    pub core: Core,
+    pub prefs: Prefs,
+    saved: Prefs,
+    to_save: Arc<Mutex<Option<String>>>,
+    pub index_dir: PathBuf,
+    page: Page,
+    text: String,
+    pub kind: Option<Kind>,
+    /// La carpeta actual. Sin nada que buscar, se enseña lo que tiene en el disco.
+    pub under: Option<PathBuf>,
+    pub back: Vec<Option<PathBuf>>,
+    pub fwd: Vec<Option<PathBuf>>,
+    /// Ruta por elegir cuando aparezca en la lista.
+    select: Option<String>,
+    pub known: Known,
+    chrome: Option<WindowChrome>,
+    sort: Sort,
+    /// Lo último que se pidió, con qué versión del índice y cuándo.
+    asked: Option<(Search, u64, Instant)>,
+    /// La carpeta que se está leyendo o ya se leyó, igual.
+    looked: Option<(Look, u64, Instant)>,
+    reading: Option<Receiver<Result<Listing, String>>>,
+    found: Option<Found>,
+    error: Option<String>,
+    list: ListState,
+    columns: Vec<Column>,
+    /// Las de una carpeta: el tipo en lugar de la ruta.
+    look_columns: Vec<Column>,
+    snippets: HashMap<u64, Option<(String, Marks)>>,
+    thumbs: Thumbs,
+    apps: Apps,
+    preview: Preview,
+    palette: CommandPalette,
+    pub toasts: Toasts,
+    picking: Option<Receiver<Option<PathBuf>>>,
+    pub confirm: Option<Confirm>,
+    settings: SettingsPage,
+    pub wipe: bool,
+    focus_search: bool,
+    /// Comando para el próximo cuadro.
+    pending: Option<Cmd>,
+    menu_on_dir: bool,
+}
+
+fn columns(look: bool) -> Vec<Column> {
+    vec![
+        Column::new("", 30.0).fixed().not_sortable(),
+        Column::new(pick("Name", "Nombre"), 300.0).grow().min_width(160.0),
+        Column::new(
+            if look { pick("Type", "Tipo") } else { pick("Folder", "Carpeta") },
+            if look { 120.0 } else { 170.0 },
+        )
+        .min_width(60.0)
+        .not_sortable(),
+        Column::new(pick("Modified", "Modificado"), 92.0).right().min_width(60.0),
+        Column::new(pick("Size", "Tamaño"), 76.0).right().min_width(50.0),
+    ]
+}
+
+const COL_NAME: usize = 1;
+const COL_DATE: usize = 3;
+const COL_SIZE: usize = 4;
+
+impl Main {
+    fn new(ctx: &Context, core: Core, index_dir: PathBuf, text: String, chrome: Option<WindowChrome>) -> Self {
+        let prefs: Prefs =
+            core.store.meta(PREFS).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        prefs.apply(ctx, None);
+        if prefs.native_frame && chrome.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+        }
+        Self {
+            settings: SettingsPage::new(&core.engine.config()),
+            core,
+            saved: prefs.clone(),
+            prefs,
+            to_save: Arc::default(),
+            index_dir,
+            page: Page::Search,
+            text,
+            kind: None,
+            under: None,
+            back: Vec::new(),
+            fwd: Vec::new(),
+            select: None,
+            known: Known::new(),
+            chrome,
+            sort: Sort::Best,
+            asked: None,
+            looked: None,
+            reading: None,
+            found: None,
+            error: None,
+            list: ListState::default(),
+            columns: columns(false),
+            look_columns: columns(true),
+            snippets: HashMap::new(),
+            thumbs: Thumbs::default(),
+            apps: Apps::default(),
+            preview: Preview::default(),
+            palette: CommandPalette::default(),
+            toasts: Toasts::default(),
+            picking: None,
+            confirm: None,
+            wipe: false,
+            focus_search: true,
+            pending: None,
+            menu_on_dir: false,
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let status = self.core.engine.status();
+        self.receive(&ctx);
+        let modal = self.confirm.is_some() || self.palette.is_open();
+        if !modal {
+            self.shortcuts(&ctx);
+        }
+        if let Some(c) = self.pending.take() {
+            self.run(&ctx, c);
+        }
+        self.dropped(&ctx);
+        self.known.refresh(&ctx);
+        let chrome = self.chrome.clone().filter(|_| !self.prefs.native_frame);
+        let color = self.prefs.header_color;
+        {
+            // Los dos lados de la cabecera usan la ventana entera, uno después del otro.
+            let me = std::cell::RefCell::new(&mut *self);
+            header::show(
+                ui,
+                chrome.as_ref(),
+                color,
+                |ui| me.borrow_mut().buttons(ui),
+                |ui| me.borrow_mut().search_field(ui, modal),
+            );
+        }
+        split::bottom_bar(ui, "abajo", |ui| self.status_bar(ui, &status));
+        match self.page {
+            Page::Settings => {
+                let mut close = false;
+                split::center(ui, PaneKind::Detail, |ui| close = self.settings_ui(ui, &status));
+                if close {
+                    self.page = Page::Search;
+                    self.focus_search = true;
+                }
+            }
+            Page::Search => {
+                let p = &self.prefs;
+                let (side, detail, list) = (p.sidebar_color, p.preview_color, p.list_color);
+                let empty = status.sources.is_empty() && self.under.is_none();
+                pane::left(ui, "filtros", (210.0, 150.0..=360.0), side, |ui| self.sidebar(ui, &status));
+                if self.prefs.preview && !empty {
+                    pane::right(ui, "vista", (360.0, 240.0..=1100.0), detail, |ui| self.preview_ui(ui));
+                }
+                pane::center(ui, PaneKind::Content, list, |ui| {
+                    if empty {
+                        self.welcome(ui);
+                    } else {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let indexed = self.under.as_ref().is_some_and(|u| self.is_indexed(u, &status));
+                        self.path_bar(ui, indexed);
+                        self.results(ui, &status);
+                    }
+                });
+            }
+        }
+        self.search(&status, &ctx);
+        self.palette.handle_shortcut(&ctx);
+        let items = commands::palette_items(&ctx, self.current().is_some());
+        if let Some(c) = self.palette.show(&ctx, &items).as_deref().and_then(Cmd::from_id) {
+            self.run(&ctx, c);
+        }
+        self.confirm_ui(&ctx);
+        self.toasts.show(&ctx);
+        if self.prefs != self.saved {
+            self.prefs.apply(&ctx, Some(&self.saved));
+            if self.prefs.lang != self.saved.lang {
+                (self.columns, self.look_columns) = (columns(false), columns(true));
+            }
+            if self.prefs.native_frame != self.saved.native_frame {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(self.prefs.native_frame));
+            }
+            self.save_prefs();
+            self.saved = self.prefs.clone();
+            ctx.request_repaint();
+        }
+    }
+
+    /// En otro hilo: el índice solo admite una escritura a la vez y puede estar indexando.
+    fn save_prefs(&self) {
+        let Ok(text) = serde_json::to_string(&self.prefs) else { return };
+        let (last, store) = (Arc::clone(&self.to_save), Arc::clone(&self.core.store));
+        *last.lock().unwrap_or_else(PoisonError::into_inner) = Some(text);
+        std::thread::spawn(move || {
+            // Con el candado puesto, para que la última elección sea la última que se escribe.
+            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(text) = last.take() {
+                let _ = store.set_meta(PREFS, &text);
+            }
+        });
+    }
+
+    /// Recoge lo que terminaron los hilos de fondo.
+    fn receive(&mut self, ctx: &Context) {
+        while let Ok(a) = self.core.finder.answers.try_recv() {
+            let latest = |s: &Search| self.asked.as_ref().is_some_and(|(a, _, _)| a == s);
+            match a {
+                Answer::Found { search, total, rows, took } if latest(&search) => {
+                    self.found(Found { search, look: None, total, rows, took });
+                }
+                Answer::Failed { search, error } if latest(&search) => self.error = Some(error),
+                Answer::Snippet { text, id, found } if self.shown_text() == Some(text.as_str()) => {
+                    self.snippets.insert(id, found);
+                }
+                Answer::Body { text, id, body, marks, cut } => self.preview.body(&text, id, body, marks, cut),
+                _ => {}
+            }
+        }
+        while let Ok(r) = self.core.previews.ready.try_recv() {
+            match r.want {
+                Want::Thumb => self.thumbs.put(ctx, r.id, r.mtime, r.image),
+                Want::Page { page, px } => self.preview.image(ctx, r.id, page, px, r.image),
+                Want::View => self.preview.doc(r.id, r.view, r.image.is_err()),
+                Want::Text => self.preview.loose_text(r.id, r.text, r.image.is_err()),
+            }
+        }
+        if let Some(rx) = &self.reading {
+            match rx.try_recv() {
+                Ok(r) => {
+                    self.reading = None;
+                    match r {
+                        Ok(l) => self.listed(l),
+                        Err(e) => {
+                            self.error = Some(e);
+                            self.found = None;
+                        }
+                    }
+                }
+                Err(TryRecvError::Disconnected) => self.reading = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = &self.picking {
+            match rx.try_recv() {
+                Ok(dir) => {
+                    self.picking = None;
+                    if let Some(d) = dir {
+                        self.add_folder(&d);
+                    }
+                }
+                Err(TryRecvError::Disconnected) => self.picking = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+    }
+
+    fn listed(&mut self, l: Listing) {
+        let search = Search { sort: l.look.sort, ..Search::default() };
+        let total = l.rows.len();
+        self.found(Found { search, look: Some(l.look), total, rows: l.rows, took: Duration::ZERO });
+    }
+
+    fn found(&mut self, f: Found) {
+        let same = self.found.as_ref().is_some_and(|o| o.search == f.search && o.look == f.look);
+        self.error = None;
+        // Por su ruta: el identificador cambia cuando un archivo entra al índice.
+        let keep = self.current().filter(|_| same).map(|r| r.path.clone());
+        let keep = self.select.take().or(keep);
+        let at = keep.and_then(|k| f.rows.iter().position(|r| r.path == k));
+        // Un fragmento sin nada se vuelve a pedir: quizá su contenido se acaba de leer.
+        self.snippets.retain(|_, s| same && s.is_some());
+        // También si antes no había nada: los resultados pueden llegar mientras se sigue indexando.
+        let none = !same || self.list.selection.is_empty();
+        let first = (none && !f.search.text.trim().is_empty()).then_some(0);
+        // Al escribir, el primero queda listo para abrirse con Enter.
+        match at.or(first).and_then(|i| Some((i, f.rows.get(i)?))) {
+            Some((i, r)) => {
+                self.list.selection.select_only(i, r.rec.id);
+                if !same {
+                    self.list.scroll_to(i);
+                }
+            }
+            None => {
+                self.list.selection.clear();
+                if !same {
+                    self.list.scroll_to(0);
+                }
+            }
+        }
+        self.found = Some(f);
+    }
+
+    fn is_indexed(&self, p: &Path, status: &Status) -> bool {
+        status.sources.iter().any(|s| p.starts_with(&s.path))
+    }
+
+    /// Va a una carpeta; `None` es todo el índice.
+    pub fn go(&mut self, to: Option<PathBuf>) {
+        self.page = Page::Search;
+        if to != self.under {
+            let old = std::mem::replace(&mut self.under, to);
+            self.back.push(old);
+            if self.back.len() > MAX_BACK {
+                self.back.remove(0);
+            }
+            self.fwd.clear();
+        }
+    }
+
+    pub fn can_go_up(&self) -> bool {
+        self.under.as_ref().is_some_and(|u| u.parent().is_some())
+    }
+
+    /// La carpeta que hay que leer del disco, si no se está buscando en el índice.
+    fn look(&self, status: &Status) -> Option<Look> {
+        let dir = self.under.clone()?;
+        let searching = !self.text.trim().is_empty() || self.kind.is_some();
+        if searching && self.is_indexed(&dir, status) {
+            return None;
+        }
+        Some(Look {
+            remote: self.known.is_drive(&dir),
+            dir,
+            filter: self.text.clone(),
+            kind: self.kind,
+            sort: self.sort,
+            hidden: self.prefs.hidden,
+        })
+    }
+
+    fn read_folder(&mut self, want: Look, generation: u64, ctx: &Context) {
+        let every = if want.remote { LOOK_AGAIN_REMOTE } else { LOOK_AGAIN };
+        if let Some((look, seen, at)) = &self.looked
+            && *look == want
+        {
+            let wait = if *seen == generation { every } else { REFRESH };
+            let left = wait.saturating_sub(at.elapsed());
+            if self.reading.is_some() || !left.is_zero() || !ctx.input(|i| i.focused) {
+                ctx.request_repaint_after(left.max(Duration::from_millis(200)));
+                return;
+            }
+        }
+        self.looked = Some((want.clone(), generation, Instant::now()));
+        let ctx = ctx.clone();
+        let wake = Arc::new(move || ctx.request_repaint());
+        self.reading = Some(iurefiles_engine::list(Arc::clone(&self.core.store), want, wake));
+    }
+
+    /// Pide la búsqueda si cambió lo que se quiere, o el índice.
+    fn search(&mut self, status: &Status, ctx: &Context) {
+        if let Some(look) = self.look(status) {
+            self.asked = None;
+            self.read_folder(look, status.generation, ctx);
+            return;
+        }
+        (self.looked, self.reading) = (None, None);
+        let want = Search {
+            text: self.text.clone(),
+            kinds: self.kind.into_iter().collect(),
+            under: self.under.as_ref().map(|u| u.to_string_lossy().into_owned()),
+            sort: self.sort,
+            limit: MAX_ROWS,
+        };
+        if let Some((asked, generation, at)) = &self.asked
+            && *asked == want
+        {
+            if *generation == status.generation {
+                return;
+            }
+            let left = REFRESH.saturating_sub(at.elapsed());
+            if !left.is_zero() {
+                ctx.request_repaint_after(left);
+                return;
+            }
+        }
+        self.asked = Some((want.clone(), status.generation, Instant::now()));
+        self.core.finder.ask(Ask::Find(want));
+    }
+
+    fn shown_text(&self) -> Option<&str> {
+        self.found.as_ref().map(|f| f.search.text.as_str())
+    }
+
+    /// El archivo elegido.
+    fn current(&self) -> Option<&Row> {
+        self.list.selection.cursor()?;
+        let key = self.list.selection.keys().next()?;
+        self.found.as_ref()?.rows.iter().find(|r| r.rec.id == key)
+    }
+
+    fn move_by(&mut self, step: isize) {
+        let Some(f) = &self.found else { return };
+        let Some(last) = f.rows.len().checked_sub(1) else { return };
+        let to = self.list.selection.cursor().map_or(0, |c| c.saturating_add_signed(step).min(last));
+        if let Some(r) = f.rows.get(to) {
+            self.list.selection.select_only(to, r.rec.id);
+            self.list.scroll_to(to);
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &Context) {
+        let pressed = |b| ctx.input(|i| i.pointer.button_pressed(b));
+        if pressed(PointerButton::Extra1) {
+            self.run(ctx, Cmd::Back);
+        }
+        if pressed(PointerButton::Extra2) {
+            self.run(ctx, Cmd::Forward);
+        }
+        if self.page == Page::Search
+            && !ctx.text_edit_focused()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace))
+        {
+            self.run(ctx, Cmd::Up);
+        }
+        for c in Cmd::ALL {
+            if c.shortcut().is_some_and(|s| ctx.input_mut(|i| i.consume_shortcut(&s))) {
+                self.run(ctx, c);
+            }
+        }
+    }
+
+    pub fn run(&mut self, ctx: &Context, c: Cmd) {
+        let dir = self.current().is_some_and(|r| r.dir);
+        let file = self.current().map(|r| PathBuf::from(&r.path));
+        match (c, file) {
+            (Cmd::Open, Some(p)) if dir => {
+                self.text.clear();
+                self.kind = None;
+                self.go(Some(p));
+            }
+            (Cmd::Open, Some(p)) => {
+                if let Err(e) = desktop::open(&p) {
+                    self.failed_open(&e);
+                }
+            }
+            (Cmd::Reveal, Some(p)) => {
+                // El administrador de archivos puede tardar en contestar.
+                std::thread::spawn(move || desktop::reveal(&p));
+            }
+            (Cmd::CopyPath, Some(p)) => {
+                ctx.copy_text(p.to_string_lossy().into_owned());
+                self.toasts.push(Severity::Success, pick("Path copied", "Ruta copiada"), None, 2.5);
+            }
+            (Cmd::OnlyThisFolder, Some(p)) => self.go(p.parent().map(Path::to_path_buf)),
+            (Cmd::GoToFolder, Some(p)) => {
+                self.text.clear();
+                self.kind = None;
+                self.select = Some(p.to_string_lossy().into_owned());
+                self.go(p.parent().map(Path::to_path_buf));
+            }
+            (Cmd::Open | Cmd::Reveal | Cmd::CopyPath | Cmd::OnlyThisFolder | Cmd::GoToFolder, None) => {}
+            (Cmd::IndexHere, p) => {
+                if let Some(d) = p.filter(|_| dir).or_else(|| self.under.clone()) {
+                    self.add_folder(&d);
+                }
+            }
+            (Cmd::Back, _) => {
+                if let Some(p) = self.back.pop() {
+                    self.page = Page::Search;
+                    self.fwd.push(std::mem::replace(&mut self.under, p));
+                }
+            }
+            (Cmd::Forward, _) => {
+                if let Some(p) = self.fwd.pop() {
+                    self.page = Page::Search;
+                    self.back.push(std::mem::replace(&mut self.under, p));
+                }
+            }
+            (Cmd::Up, _) => {
+                if let Some(u) = self.under.clone().filter(|_| self.can_go_up()) {
+                    self.select = Some(u.to_string_lossy().into_owned());
+                    self.go(u.parent().map(Path::to_path_buf));
+                }
+            }
+            (Cmd::ToggleHidden, _) => self.prefs.hidden = !self.prefs.hidden,
+            (Cmd::AddFolder, _) => self.pick_folder(ctx),
+            (Cmd::Rescan, _) => {
+                self.looked = None;
+                self.core.engine.send(Command::Rescan);
+            }
+            (Cmd::TogglePause, _) => {
+                let paused = self.core.engine.config().paused;
+                self.core.engine.send(Command::Pause(!paused));
+            }
+            (Cmd::ViewList, _) => self.prefs.view = View::List,
+            (Cmd::ViewGrid, _) => self.prefs.view = View::Grid,
+            (Cmd::TogglePreview, _) => self.prefs.preview = !self.prefs.preview,
+            (Cmd::ClearFilters, _) => {
+                self.text.clear();
+                (self.kind, self.sort, self.list.sort) = (None, Sort::Best, None);
+                self.go(None);
+                self.focus_search = true;
+            }
+            (Cmd::Settings, _) => {
+                self.page = if self.page == Page::Settings { Page::Search } else { Page::Settings };
+            }
+        }
+    }
+
+    fn failed_open(&mut self, e: &std::io::Error) {
+        let msg = if e.kind() == std::io::ErrorKind::NotFound {
+            pick("The file is no longer there.", "El archivo ya no está ahí.").to_string()
+        } else {
+            format!("{} {e}", pick("It could not be opened:", "No se pudo abrir:"))
+        };
+        self.toasts.push(Severity::Error, msg, None, 6.0);
+    }
+
+    pub fn pick_folder(&mut self, ctx: &Context) {
+        if self.picking.is_none() {
+            self.picking = Some(desktop::pick_folder(ctx));
+        }
+    }
+
+    pub fn add_folder(&mut self, dir: &Path) {
+        match self.core.engine.check(dir) {
+            Ok(p) => self.core.engine.send(Command::Add(p)),
+            Err(e) => {
+                let msg = match e {
+                    SourceError::NotAFolder => pick("It is not a folder.", "No es una carpeta.").to_string(),
+                    SourceError::Inside(p) => {
+                        format!("{} {}", pick("Already covered by", "Ya está incluida en"), p.display())
+                    }
+                    SourceError::OwnIndex => {
+                        pick("That is IureFiles’ own index.", "Es el índice del propio IureFiles.").to_string()
+                    }
+                };
+                self.toasts.push(Severity::Warning, msg, None, 5.0);
+            }
+        }
+    }
+
+    /// Carpetas arrastradas a la ventana.
+    fn dropped(&mut self, ctx: &Context) {
+        let dirs: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        for d in dirs {
+            self.add_folder(&d);
+        }
+    }
+
+    /// Los botones de la cabecera, de derecha a izquierda.
+    fn buttons(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let mut run = None;
+        let mut button = |ui: &mut Ui, c: Cmd, on: bool| {
+            let r = icons::icon_button(ui, c.icon(), &c.tip(&ctx), true);
+            if on {
+                let line = r.rect.shrink2(vec2(6.0, 0.0));
+                ui.painter().hline(
+                    line.x_range(),
+                    r.rect.bottom() - 1.0,
+                    egui::Stroke::new(2.0, theme::colors(ui).accent),
+                );
+            }
+            if r.clicked() {
+                run = Some(c);
+            }
+        };
+        button(ui, Cmd::Settings, self.page == Page::Settings);
+        crate::settings::quick_menu(ui, &mut self.prefs);
+        button(ui, Cmd::TogglePreview, self.prefs.preview);
+        ui.add_space(6.0);
+        button(ui, Cmd::ViewGrid, self.prefs.view == View::Grid);
+        button(ui, Cmd::ViewList, self.prefs.view == View::List);
+        if let Some(c) = run {
+            self.run(&ctx, c);
+        }
+    }
+
+    /// La búsqueda y, si cabe, el botón de la paleta de comandos.
+    fn search_field(&mut self, ui: &mut Ui, modal: bool) {
+        let ctx = ui.ctx().clone();
+        let commands = ui.available_width() > 420.0;
+        let id = ui.make_persistent_id(egui::Id::unique("buscar"));
+        if std::mem::take(&mut self.focus_search) && !modal {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        // Con el cursor en el texto, las flechas y Enter son de los resultados.
+        let mine = !modal && ui.memory(|m| m.has_focus(id));
+        let [down, up, enter] = [Key::ArrowDown, Key::ArrowUp, Key::Enter]
+            .map(|k| mine && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k)));
+        let hint = match &self.under {
+            Some(u) => format!("{} {}", pick("Search in", "Buscar en"), self.place_label(u)),
+            None => pick(
+                "Search by name or content: contract type:pdf after:2026-01",
+                "Busca por nombre o contenido: contrato tipo:pdf despues:2026-01",
+            )
+            .to_string(),
+        };
+        let field = SearchField::new(&mut self.text)
+            .id_salt("buscar")
+            .hint(hint)
+            .desired_width(ui.available_width() - if commands { 130.0 } else { 0.0 })
+            .shortcut(KeyboardShortcut::new(Modifiers::COMMAND, Key::F));
+        let r = field.show(ui);
+        // egui le quita el foco con Esc antes de que el campo alcance a vaciarse.
+        if r.lost_focus() && !self.text.is_empty() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.text.clear();
+            r.request_focus();
+        }
+        if commands {
+            let keys = ctx.format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K));
+            let b = egui::Button::new(pick("Commands", "Comandos"))
+                .min_size(vec2(112.0, theme::density(&ctx).control_height()));
+            if ui.add(b.shortcut_text(keys)).clicked() {
+                self.palette.open();
+            }
+        }
+        if down || up {
+            self.move_by(if down { 1 } else { -1 });
+        }
+        if enter {
+            // Al filtrar una carpeta no hay nada elegido: se abre lo primero.
+            if self.list.selection.is_empty() {
+                self.move_by(1);
+            }
+            self.run(&ctx, Cmd::Open);
+        }
+        if r.changed() {
+            self.page = Page::Search;
+        }
+    }
+
+    /// Cómo se le dice a una carpeta: «Inicio», el nombre de la unidad o el suyo.
+    fn place_label(&self, p: &Path) -> String {
+        self.known.root_of(p).filter(|(r, _)| r == p).map_or_else(|| folder_name(p), |(_, n)| n)
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui, s: &Status) {
+        let c = theme::colors(ui);
+        let small = |t: String| RichText::new(t).font(theme::small_font(ui.ctx())).color(c.text_muted);
+        let left = match (s.phase, s.paused) {
+            (Phase::Purging, _) => pick("Deleting from the index…", "Borrando del índice…").to_string(),
+            (_, Some(p)) if s.pending > 0 => {
+                let why = match p {
+                    Pause::User => pick("Paused", "En pausa"),
+                    Pause::Battery => pick("Paused to save battery", "En pausa para cuidar la batería"),
+                };
+                format!("{why} · {} {}", text::count(s.pending), pick("left to read", "por leer"))
+            }
+            (Phase::Reading, _) if s.pending > 0 => format!(
+                "{} {} {} {}",
+                pick("Reading:", "Leyendo:"),
+                text::count(s.done),
+                pick("of", "de"),
+                text::count(s.done + s.pending)
+            ),
+            (Phase::Scanning, _) => pick("Checking folders…", "Repasando carpetas…").to_string(),
+            _ => pick("Up to date", "Al día").to_string(),
+        };
+        let left = small(left);
+        let total = small(format!("{} {}", text::files(s.files), pick("indexed", "en el índice")));
+        let shown = self.found.as_ref().filter(|_| self.page == Page::Search).map(|f| {
+            if f.look.is_some() {
+                let dirs = f.rows.iter().filter(|r| r.dir).count();
+                let folders = if dirs == 1 { pick("folder", "carpeta") } else { pick("folders", "carpetas") };
+                let n = (f.rows.len() - dirs) as u64;
+                return small(format!("{} {folders} · {}", text::count(dirs as u64), text::files(n)));
+            }
+            let n = text::count(f.total as u64);
+            let what = if f.total == 1 { pick("result", "resultado") } else { pick("results", "resultados") };
+            let some = if f.total > f.rows.len() {
+                format!(" · {} {}", pick("showing", "se muestran"), text::count(f.rows.len() as u64))
+            } else {
+                String::new()
+            };
+            small(format!("{n} {what}{some} · {:.0} ms", f.took.as_secs_f64() * 1000.0))
+        });
+        ui.horizontal(|ui| {
+            ui.label(left);
+            if s.pending > 0 {
+                let on = s.paused == Some(Pause::User);
+                if ui.small_button(if on { pick("Resume", "Continuar") } else { pick("Pause", "Pausar") }).clicked() {
+                    self.core.engine.send(Command::Pause(!on));
+                }
+                if s.paused == Some(Pause::Battery)
+                    && ui.small_button(pick("Read anyway", "Leer de todos modos")).clicked()
+                {
+                    self.core.engine.send(Command::SpareBattery(false));
+                }
+            }
+            if let Some(e) = &s.error {
+                ui.label(RichText::new(format!("{} {e}", pick("Index error:", "Error del índice:"))).color(c.danger));
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(total);
+                if let Some(t) = shown {
+                    ui.separator();
+                    ui.label(t).on_hover_text(pick("Matches and time", "Coincidencias y tiempo"));
+                }
+            });
+        });
+    }
+
+    fn welcome(&mut self, ui: &mut Ui) {
+        let c = theme::colors(ui);
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(ui.available_width().min(480.0));
+            ui.add_space((ui.available_height() / 5.0).max(16.0));
+            let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), egui::Sense::hover());
+            icons::paint(ui.painter(), r, Icon::Folder, c.text_muted, c.accent);
+            ui.add_space(8.0);
+            ui.heading(pick("Which folders do you want to search?", "¿En qué carpetas quieres buscar?"));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(pick(
+                    "Your files stay where they are and are never modified. The index is encrypted and does not leave this computer.",
+                    "Tus archivos se quedan donde están y nunca se modifican. El índice se guarda cifrado y no sale de este equipo.",
+                ))
+                .color(c.text_muted),
+            );
+            ui.add_space(12.0);
+            for d in crate::settings::suggested(&[]) {
+                let label = format!("{} {}", pick("Add", "Agregar"), text::short_path(&d.to_string_lossy()));
+                if icons::menu_item(ui, Some(Icon::Folder), &label).clicked() {
+                    self.add_folder(&d);
+                }
+            }
+            ui.add_space(8.0);
+            if primary_button(ui, pick("Choose another folder…", "Elegir otra carpeta…")).clicked() {
+                self.pick_folder(&ui.ctx().clone());
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(pick("You can also drop folders here.", "También puedes arrastrar carpetas aquí."))
+                    .small()
+                    .color(c.text_muted),
+            );
+        });
+    }
+
+    fn results(&mut self, ui: &mut Ui, status: &Status) {
+        if let Some(e) = &self.error {
+            egui::Frame::new().inner_margin(8.0).show(ui, |ui| Banner::new(Severity::Warning, e).show(ui));
+        }
+        let Some(found) = self.found.take() else { return };
+        if found.rows.is_empty() && found.look.is_some() && self.text.trim().is_empty() && self.kind.is_none() {
+            EmptyState::new(Icon::Folder, pick("This folder is empty", "Esta carpeta está vacía")).show(ui);
+            self.found = Some(found);
+            return;
+        }
+        if found.rows.is_empty() {
+            let reading = status.pending > 0 || status.phase == Phase::Scanning;
+            let body = if reading {
+                pick(
+                    "Files are still being read; it may show up later.",
+                    "Todavía se están leyendo archivos; puede aparecer después.",
+                )
+            } else {
+                pick("Try fewer words or remove filters.", "Prueba con menos palabras o quita filtros.")
+            };
+            let action = pick("Clear search and filters", "Quitar búsqueda y filtros");
+            let mut e = EmptyState::new(Icon::Search, pick("Nothing found", "No se encontró nada")).body(body);
+            if !self.text.is_empty() || self.kind.is_some() {
+                e = e.action(action);
+            }
+            if e.show(ui) {
+                self.run(&ui.ctx().clone(), Cmd::ClearFilters);
+            }
+            self.found = Some(found);
+            return;
+        }
+        match self.prefs.view {
+            View::List => self.list_ui(ui, &found),
+            View::Grid => {
+                let act = crate::grid::show(
+                    ui,
+                    &found.rows,
+                    &mut self.list,
+                    &mut self.thumbs,
+                    &mut self.apps,
+                    &self.core.previews,
+                );
+                self.note_dir(&found.rows);
+                self.after(ui, act.open, act.menu);
+            }
+        }
+        self.found = Some(found);
+    }
+
+    fn list_ui(&mut self, ui: &mut Ui, found: &Found) {
+        let d = theme::density(ui.ctx());
+        let searching = !found.search.text.trim().is_empty();
+        let line = d.row_height();
+        let row_h = if searching { line * 1.75 } else { line };
+        let (font, strong) = (theme::small_font(ui.ctx()), theme::semibold_font(ui.ctx(), d.small_size()));
+        let now = chrono::Local::now();
+        let sources = self.core.engine.config().sources;
+        let ctx = ui.ctx().clone();
+        let looking = found.look.is_some();
+        let columns = if looking { &mut self.look_columns } else { &mut self.columns };
+        let (snippets, finder, apps) = (&mut self.snippets, &self.core.finder, &mut self.apps);
+        let rows = &found.rows;
+        let out = ListView::new("resultados", columns, rows.len())
+            .row_height(row_h)
+            .label(pick("Results", "Resultados"))
+            .show(
+                ui,
+                &mut self.list,
+                |i| rows.get(i).map_or(0, |r| r.rec.id),
+                |row| {
+                    let Some(r) = rows.get(row.index) else { return };
+                    let c = *row.colors();
+                    let at = kinds::centered(row.cell(0), 18.0);
+                    if !kinds::app_icon(row.painter(), at, r, apps) {
+                        kinds::paint_row(row.painter(), at, r, c.text_muted, c.accent);
+                    }
+                    let name = r.name();
+                    let cell = row.cell(COL_NAME);
+                    let id = r.rec.id;
+                    let snippet = if searching {
+                        let known = snippets.entry(id).or_insert_with(|| {
+                            finder.ask(Ask::Snippet { text: found.search.text.clone(), id });
+                            None
+                        });
+                        known.as_ref()
+                    } else {
+                        None
+                    };
+                    match snippet {
+                        Some((s, marks)) => {
+                            let top = cell.with_max_y(cell.top() + line * 0.95);
+                            row.text_in(top, Align::Min, name, theme::body_font(&ctx), c.text);
+                            // El fragmento sigue por debajo de la carpeta.
+                            let below = egui::Rect::from_min_max(
+                                egui::pos2(cell.left(), top.bottom() - 2.0),
+                                egui::pos2(row.cell(2).right(), cell.bottom()),
+                            );
+                            let mut job = text::highlighted(s, marks, &font, &strong, c.text_muted, kinds::mark(&c));
+                            job.wrap = egui::text::TextWrapping::truncate_at_width(below.width());
+                            let g = row.painter().layout_job(job);
+                            row.painter().with_clip_rect(below).galley(below.min, g, c.text_muted);
+                            row.describe(s);
+                        }
+                        None => row.text(COL_NAME, name),
+                    }
+                    let folder = match (looking, r.dir) {
+                        (false, _) => short_folder(&r.path, &sources),
+                        (true, true) => pick("Folder", "Carpeta").to_string(),
+                        (true, false) => text::file_label(&r.rec),
+                    };
+                    let f = row.cell(2);
+                    let f = if snippet.is_some() { f.with_max_y(f.top() + line * 0.95) } else { f };
+                    row.text_in(f, Align::Min, &folder, font.clone(), c.text_muted);
+                    for (col, t) in [
+                        (COL_DATE, text::date(r.rec.mtime, now)),
+                        (COL_SIZE, if r.dir { String::new() } else { text::size(r.rec.size) }),
+                    ] {
+                        row.text_muted_tabular(col, &t);
+                    }
+                },
+            );
+        if let Some((col, dir)) = out.sort {
+            // Fecha y tamaño empiezan por lo más nuevo y lo más grande, que es lo que se busca.
+            let up = dir == SortDir::Ascending;
+            self.sort = match (col, up) {
+                (COL_NAME, true) => Sort::Name,
+                (COL_NAME, false) => Sort::NameDesc,
+                (COL_DATE, true) => Sort::Oldest,
+                (COL_DATE, false) => Sort::Newest,
+                (_, true) => Sort::Smallest,
+                (_, false) => Sort::Largest,
+            };
+        }
+        self.note_dir(rows);
+        self.after(ui, out.activated.is_some(), Some(out.response));
+    }
+
+    /// El menú cambia si lo elegido es una carpeta.
+    fn note_dir(&mut self, rows: &[Row]) {
+        let key = self.list.selection.keys().next();
+        self.menu_on_dir = key.is_some_and(|k| rows.iter().any(|r| r.rec.id == k && r.dir));
+    }
+
+    /// Abrir con doble clic y el menú contextual, iguales en las dos vistas. Va con los resultados
+    /// fuera de `self`, así que el comando se ejecuta en el cuadro siguiente si los necesita.
+    fn after(&mut self, ui: &Ui, open: bool, menu: Option<egui::Response>) {
+        let mut cmd = open.then_some(Cmd::Open);
+        if let Some(r) = menu {
+            let looking = self.look(&self.core.engine.status()).is_some();
+            let dir = self.menu_on_dir;
+            r.context_menu(|ui| {
+                let all = [Cmd::Open, Cmd::Reveal, Cmd::CopyPath, Cmd::GoToFolder, Cmd::OnlyThisFolder, Cmd::IndexHere];
+                for c in all {
+                    let fits = match c {
+                        Cmd::GoToFolder | Cmd::OnlyThisFolder => !looking,
+                        Cmd::IndexHere => dir,
+                        _ => true,
+                    };
+                    if !fits {
+                        continue;
+                    }
+                    if icons::menu_item(ui, Some(c.icon()), c.label()).clicked() {
+                        cmd = Some(c);
+                        ui.close();
+                    }
+                }
+            });
+        }
+        if let Some(c) = cmd {
+            self.pending = Some(c);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn preview_ui(&mut self, ui: &mut Ui) {
+        let Some(row) = self.current().cloned() else {
+            EmptyState::new(Icon::Eye, pick("Choose a file to see it here", "Elige un archivo para verlo aquí"))
+                .show(ui);
+            return;
+        };
+        let text = self.shown_text().unwrap_or_default().to_string();
+        if let Some(c) = self.preview.show(ui, &row, &text, &self.core, &mut self.apps, &mut self.prefs.volume) {
+            self.run(&ui.ctx().clone(), c);
+        }
+    }
+
+    fn settings_ui(&mut self, ui: &mut Ui, status: &Status) -> bool {
+        let mut page = std::mem::take(&mut self.settings);
+        let close = page.show(ui, self, status);
+        self.settings = page;
+        close
+    }
+
+    fn confirm_ui(&mut self, ctx: &Context) {
+        let Some(c) = &self.confirm else { return };
+        let (title, body, yes) = match c {
+            Confirm::Forget(p) => (
+                pick("Forget this folder?", "¿Olvidar esta carpeta?"),
+                format!(
+                    "{}\n\n{}",
+                    p.display(),
+                    pick(
+                        "Everything about it is deleted from the index. Your files are not touched.",
+                        "Se borra del índice todo lo suyo. Tus archivos no se tocan."
+                    )
+                ),
+                pick("Forget", "Olvidar"),
+            ),
+            Confirm::Wipe => (
+                pick("Delete the whole index?", "¿Borrar todo el índice?"),
+                pick(
+                    "The text, thumbnails, folder list and preferences are deleted, along with their key. Your files are not touched.",
+                    "Se borran el texto, las miniaturas, la lista de carpetas y las preferencias, junto con su llave. Tus archivos no se tocan.",
+                )
+                .to_string(),
+                pick("Delete everything", "Borrar todo"),
+            ),
+        };
+        let (mut accept, mut cancel) = (false, false);
+        let r = egui::Modal::new(egui::Id::unique("confirmar")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading(title);
+            ui.add_space(6.0);
+            ui.label(body);
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let danger = theme::colors(ui).danger;
+                accept = ui.button(RichText::new(yes).color(danger)).clicked();
+                cancel = ui.button(pick("Cancel", "Cancelar")).clicked();
+            });
+        });
+        if accept {
+            match self.confirm.take() {
+                Some(Confirm::Forget(p)) => {
+                    if self.under.as_ref().is_some_and(|u| u.starts_with(&p)) {
+                        self.under = None;
+                    }
+                    self.core.engine.send(Command::Forget(p));
+                }
+                Some(Confirm::Wipe) => self.wipe = true,
+                None => {}
+            }
+        } else if cancel || r.should_close() {
+            self.confirm = None;
+        }
+    }
+}
+
+pub(crate) fn folder_name(p: &Path) -> String {
+    p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// La carpeta de un archivo, contada desde la que eligió el usuario: «Documentos › Acme › 2026».
+fn short_folder(path: &str, sources: &[PathBuf]) -> String {
+    let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+    let base = sources.iter().find(|s| dir.starts_with(s)).and_then(|s| s.parent());
+    let rel = base.and_then(|b| dir.strip_prefix(b).ok()).unwrap_or(dir);
+    rel.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join(" › ")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::short_folder;
+
+    #[test]
+    fn carpetas_cortas() {
+        let s = ["/home/ana/Documentos".into()];
+        assert_eq!(short_folder("/home/ana/Documentos/Acme/2026/a.pdf", &s), "Documentos › Acme › 2026");
+        assert_eq!(short_folder("/home/ana/Documentos/a.pdf", &s), "Documentos");
+        assert_eq!(short_folder("/x/y/a.pdf", &s), "/ › x › y");
+    }
+}
