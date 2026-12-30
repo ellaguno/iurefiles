@@ -1,0 +1,120 @@
+//! Tipos comunes de IureFiles. Sin E/S.
+
+use serde::{Deserialize, Serialize};
+
+/// Familia de un archivo, por su extensión.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Pdf,
+    Documento,
+    Hoja,
+    Presentacion,
+    Texto,
+    Codigo,
+    Imagen,
+    Audio,
+    Video,
+    Comprimido,
+    Otro,
+}
+
+impl Kind {
+    pub fn of_ext(ext: &str) -> Kind {
+        match ext {
+            "pdf" => Kind::Pdf,
+            "docx" | "docm" | "dotx" | "doc" | "odt" | "ott" | "rtf" | "pages" => Kind::Documento,
+            "xlsx" | "xlsm" | "xltx" | "xlsb" | "xls" | "ods" | "csv" | "tsv" | "numbers" => Kind::Hoja,
+            "pptx" | "pptm" | "ppsx" | "potx" | "ppt" | "odp" | "key" => Kind::Presentacion,
+            "txt" | "md" | "markdown" | "text" | "log" | "html" | "htm" | "xhtml" | "srt" | "vtt" | "tex" | "rst"
+            | "org" => Kind::Texto,
+            "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "c" | "h" | "cpp" | "java" | "go" | "rb" | "php" | "sh"
+            | "sql" | "css" | "json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "conf" => Kind::Codigo,
+            "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif" | "avif" | "svg"
+            | "psd" | "ai" | "dng" | "cr2" | "cr3" | "nef" | "arw" => Kind::Imagen,
+            "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" => Kind::Audio,
+            "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" => Kind::Video,
+            "zip" | "7z" | "rar" | "gz" | "tar" | "xz" | "zst" | "bz2" | "tgz" => Kind::Comprimido,
+            _ => Kind::Otro,
+        }
+    }
+
+    /// Nombre que se guarda en el índice y se escribe en `tipo:`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Kind::Pdf => "pdf",
+            Kind::Documento => "documento",
+            Kind::Hoja => "hoja",
+            Kind::Presentacion => "presentacion",
+            Kind::Texto => "texto",
+            Kind::Codigo => "codigo",
+            Kind::Imagen => "imagen",
+            Kind::Audio => "audio",
+            Kind::Video => "video",
+            Kind::Comprimido => "comprimido",
+            Kind::Otro => "otro",
+        }
+    }
+}
+
+/// Qué pasó al leer el contenido de un archivo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// Falta leerlo.
+    Pendiente,
+    /// Con texto en el índice.
+    Leido,
+    /// Se abrió bien, pero no tiene texto (un PDF escaneado, un documento vacío).
+    SinTexto,
+    /// Pide contraseña.
+    Protegido,
+    /// Solo se indexa el nombre: el prototipo no sabe leer este formato.
+    SoloNombre,
+    /// Leerlo lo descargaría de la red o de la nube.
+    Remoto,
+    /// Pasa del tamaño máximo.
+    MuyGrande,
+    /// El extractor dio un error.
+    Error,
+    /// El extractor se colgó y se detuvo.
+    Tiempo,
+    /// El proceso del extractor murió con este archivo.
+    Caido,
+}
+
+impl Status {
+    pub fn id(self) -> &'static str {
+        match self {
+            Status::Pendiente => "pendiente",
+            Status::Leido => "leido",
+            Status::SinTexto => "sin_texto",
+            Status::Protegido => "protegido",
+            Status::SoloNombre => "solo_nombre",
+            Status::Remoto => "remoto",
+            Status::MuyGrande => "muy_grande",
+            Status::Error => "error",
+            Status::Tiempo => "tiempo",
+            Status::Caido => "caido",
+        }
+    }
+}
+
+/// Lo que se recuerda de cada archivo, aparte del texto.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileRecord {
+    pub id: u64,
+    pub size: u64,
+    /// Última modificación, en milisegundos desde 1970 (UTC).
+    pub mtime: i64,
+    pub ext: String,
+    pub kind: Kind,
+    pub status: Status,
+    /// Letras indexadas.
+    pub chars: u64,
+    /// El texto se cortó por largo.
+    pub truncated: bool,
+    /// Milisegundos que tardó la lectura.
+    pub ms: u64,
+    pub error: Option<String>,
+}

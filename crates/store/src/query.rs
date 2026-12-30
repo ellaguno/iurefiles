@@ -1,0 +1,215 @@
+//! Lenguaje de consulta: `contrato "por escrito" tipo:pdf carpeta:acme despues:2026-01 -borrador`.
+//!
+//! Cada palabra debe aparecer en el nombre, la carpeta o el contenido. Las de cuatro letras o más
+//! también valen como principio de palabra: «factura» encuentra «facturas».
+
+use std::ops::Bound;
+
+use chrono::{Local, NaiveDate, NaiveTime, TimeZone};
+use tantivy::Term;
+use tantivy::query::{
+    AllQuery, BooleanQuery, BoostQuery, ConstScoreQuery, Occur, PhraseQuery, Query, RangeQuery, RegexQuery, TermQuery,
+};
+use tantivy::schema::{Field, IndexRecordOption};
+use tantivy::tokenizer::{TextAnalyzer, TokenStream};
+
+use crate::Fields;
+
+const MAX_WORDS: usize = 32;
+const PREFIX_MIN: usize = 4;
+
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum QueryError {
+    #[error("escribe algo que buscar")]
+    Empty,
+    #[error("fecha no válida: «{0}» (usa 2026, 2026-03 o 2026-03-15)")]
+    Date(String),
+    #[error("la consulta tiene demasiadas palabras")]
+    TooLong,
+    #[error("no se entendió «{0}»")]
+    Word(String),
+}
+
+pub(crate) struct Parsed {
+    pub query: Box<dyn Query>,
+    /// Lo que se busca en el contenido, para resaltar el fragmento.
+    pub body: Option<Box<dyn Query>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Token {
+    not: bool,
+    key: Option<String>,
+    value: String,
+    quoted: bool,
+}
+
+const KEYS: &[&str] = &["tipo", "nombre", "carpeta", "contenido", "antes", "despues", "después", "estado"];
+
+fn tokens(s: &str) -> Vec<Token> {
+    let mut out = Vec::new();
+    let mut it = s.chars().peekable();
+    loop {
+        while it.next_if(|c| c.is_whitespace()).is_some() {}
+        if it.peek().is_none() {
+            return out;
+        }
+        let mut t = Token { not: it.next_if_eq(&'-').is_some(), key: None, value: String::new(), quoted: false };
+        while let Some(c) = it.next_if(|c| !c.is_whitespace()) {
+            if c == '"' {
+                t.quoted = true;
+                for q in it.by_ref() {
+                    if q == '"' {
+                        break;
+                    }
+                    t.value.push(q);
+                }
+            } else if c == ':' && t.key.is_none() && KEYS.contains(&t.value.to_lowercase().as_str()) {
+                t.key = Some(std::mem::take(&mut t.value).to_lowercase());
+            } else {
+                t.value.push(c);
+            }
+        }
+        if !t.value.is_empty() {
+            out.push(t);
+        }
+    }
+}
+
+pub(crate) fn parse(text: &str, f: &Fields, an: &mut TextAnalyzer) -> Result<Parsed, QueryError> {
+    let toks = tokens(text);
+    if toks.is_empty() {
+        return Err(QueryError::Empty);
+    }
+    if toks.len() > MAX_WORDS {
+        return Err(QueryError::TooLong);
+    }
+    let mut all: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+    let mut body: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+    let mut positive = false;
+    for t in &toks {
+        let one = |fields: &[(Field, f32)], an: &mut TextAnalyzer| {
+            words(&t.value, t.quoted, fields, an).ok_or_else(|| QueryError::Word(t.value.clone()))
+        };
+        let q = match t.key.as_deref() {
+            None => one(&[(f.name, 4.0), (f.folder, 1.5), (f.body, 1.0)], an)?,
+            Some("nombre") => one(&[(f.name, 4.0)], an)?,
+            Some("carpeta") => one(&[(f.folder, 1.5)], an)?,
+            Some("contenido") => one(&[(f.body, 1.0)], an)?,
+            Some("tipo") => any_of(&t.value, |v| {
+                let v = v.trim_start_matches('.');
+                vec![exact(f.kind, v), exact(f.kind, v.trim_end_matches('s')), exact(f.ext, v)]
+            }),
+            Some("estado") => any_of(&t.value, |v| vec![exact(f.status, v)]),
+            Some("antes") => range(Bound::Unbounded, Bound::Excluded(Term::from_field_i64(f.mtime, date(&t.value)?))),
+            Some(_) => range(Bound::Included(Term::from_field_i64(f.mtime, date(&t.value)?)), Bound::Unbounded),
+        };
+        if !t.not
+            && matches!(t.key.as_deref(), None | Some("contenido"))
+            && let Some(q) = words(&t.value, t.quoted, &[(f.body, 1.0)], an)
+        {
+            body.push((Occur::Should, q));
+        }
+        positive |= !t.not;
+        all.push((if t.not { Occur::MustNot } else { Occur::Must }, q));
+    }
+    if !positive {
+        all.push((Occur::Must, Box::new(AllQuery)));
+    }
+    let body = (!body.is_empty()).then(|| Box::new(BooleanQuery::new(body)) as Box<dyn Query>);
+    Ok(Parsed { query: Box::new(BooleanQuery::new(all)), body })
+}
+
+/// `value` en cualquiera de `fields`: exacta, como frase si son varias palabras, o como principio.
+fn words(value: &str, quoted: bool, fields: &[(Field, f32)], an: &mut TextAnalyzer) -> Option<Box<dyn Query>> {
+    let mut toks = Vec::new();
+    let mut s = an.token_stream(value);
+    while s.advance() {
+        toks.push(s.token().text.clone());
+    }
+    let mut any: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+    for (field, boost) in fields {
+        let terms: Vec<Term> = toks.iter().map(|t| Term::from_field_text(*field, t)).collect();
+        let exact: Box<dyn Query> = match terms.as_slice() {
+            [] => return None,
+            [t] => Box::new(TermQuery::new(t.clone(), IndexRecordOption::WithFreqs)),
+            _ => Box::new(PhraseQuery::new(terms)),
+        };
+        any.push((Occur::Should, Box::new(BoostQuery::new(exact, *boost))));
+        if let [t] = toks.as_slice() {
+            // El analizador solo deja letras y números, así que no hay nada que escapar.
+            if !quoted
+                && t.chars().count() >= PREFIX_MIN
+                && let Ok(q) = RegexQuery::from_pattern(&format!("{t}.*"), *field)
+            {
+                any.push((Occur::Should, Box::new(ConstScoreQuery::new(Box::new(q), 0.3 * boost))));
+            }
+        }
+    }
+    Some(Box::new(BooleanQuery::new(any)))
+}
+
+fn exact(field: Field, v: &str) -> Box<dyn Query> {
+    Box::new(TermQuery::new(Term::from_field_text(field, v), IndexRecordOption::Basic))
+}
+
+/// `tipo:pdf,docx`: cualquiera de la lista. No influye en el orden de los resultados.
+fn any_of(value: &str, f: impl Fn(&str) -> Vec<Box<dyn Query>>) -> Box<dyn Query> {
+    let any =
+        value.to_lowercase().split(',').filter(|v| !v.is_empty()).flat_map(f).map(|q| (Occur::Should, q)).collect();
+    Box::new(ConstScoreQuery::new(Box::new(BooleanQuery::new(any)), 0.0))
+}
+
+fn range(from: Bound<Term>, to: Bound<Term>) -> Box<dyn Query> {
+    Box::new(ConstScoreQuery::new(Box::new(RangeQuery::new(from, to)), 0.0))
+}
+
+/// Medianoche local en que empieza un año, mes o día, en milisegundos UTC.
+fn date(s: &str) -> Result<i64, QueryError> {
+    let bad = || QueryError::Date(s.to_string());
+    let mut p = s.split('-').map(str::parse::<u32>);
+    let y = i32::try_from(p.next().ok_or_else(bad)?.map_err(|_| bad())?).map_err(|_| bad())?;
+    let m = p.next().transpose().map_err(|_| bad())?;
+    let d = p.next().transpose().map_err(|_| bad())?;
+    if p.next().is_some() || !(1900..=9999).contains(&y) {
+        return Err(bad());
+    }
+    let start = NaiveDate::from_ymd_opt(y, m.unwrap_or(1), d.unwrap_or(1)).ok_or_else(bad)?;
+    let at = start.and_time(NaiveTime::MIN);
+    Ok(Local
+        .from_local_datetime(&at)
+        .earliest()
+        .map_or_else(|| at.and_utc().timestamp_millis(), |t| t.timestamp_millis()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separa_palabras() {
+        let t = tokens("contrato \"por escrito\" tipo:pdf carpeta:\"Mi casa\" -borrador 10:30 \"sin cerrar");
+        let v: Vec<_> = t.iter().map(|t| (t.key.as_deref(), t.value.as_str(), t.not, t.quoted)).collect();
+        assert_eq!(
+            v,
+            [
+                (None, "contrato", false, false),
+                (None, "por escrito", false, true),
+                (Some("tipo"), "pdf", false, false),
+                (Some("carpeta"), "Mi casa", false, true),
+                (None, "borrador", true, false),
+                (None, "10:30", false, false),
+                (None, "sin cerrar", false, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn fechas() {
+        assert!(date("2026").unwrap() < date("2026-02").unwrap());
+        assert_eq!(date("2026"), date("2026-01-01"));
+        for mal in ["", "x", "2026-13", "2026-02-30", "2026-1-1-1", "99999999999"] {
+            assert!(date(mal).is_err(), "{mal}");
+        }
+    }
+}

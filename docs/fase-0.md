@@ -1,0 +1,101 @@
+# Fase 0: resultados
+
+Medido el 2026-12-30 en un contenedor Linux de 4 núcleos, con 4 lectores. **Falta repetirlo con una
+carpeta real**: todo lo de abajo es material público o generado.
+
+## Criterios
+
+| Criterio del plan | Resultado | ¿Cumple? |
+|---|---|---|
+| Texto de ≥ 95 % de los PDF con texto | 718 de 724 (99.2 %) | Sí |
+| Texto de ≥ 95 % de Word, Excel y PowerPoint sin contraseña | Entre los que no están dañados, todos | Sí |
+| Respuesta < 100 ms con 100 000 archivos | mediana 8 ms, máximo 18 ms (55 búsquedas) | Sí |
+| Índice < 15 % de lo indexado | 9.9 % en la mezcla; **21 % en leyes en PDF; 113 % en notas `.txt`** | Depende |
+| Ningún archivo detiene el proceso | 3 778 archivos, muchos dañados a propósito; ninguno | Sí |
+
+«Leído» significa que se obtuvo texto, no que sea perfecto; la calidad está más abajo.
+
+**Tamaño del índice.** Depende de cuánto texto hay por megabyte, no de cuántos archivos. Lo que más ocupa
+es la copia del texto que se guarda para mostrar fragmentos (algo más de la mitad del índice en la prueba de 100 000).
+Quitarla lo reduciría mucho, a cambio de releer el archivo para cada fragmento. Conviene decidirlo con
+las cifras de una carpeta real.
+
+**Dañados.** Fallaron 45 de 2 242 archivos leídos: 6 PDF, de los que poppler tampoco saca texto, y 39 de
+Office truncados, vacíos o alterados a propósito para probar otros programas.
+
+## Conjuntos
+
+| Conjunto | Contenido |
+|---|---|
+| Mezcla | 1 136 PDF de prueba de pdf.js y los de Office de Apache POI, python-docx y python-pptx |
+| Documentos | Constitución, Código Civil Federal, Ley Federal del Trabajo, BOE y dos artículos |
+| Cien mil | 100 000 `.txt` generados con párrafos de esas leyes (364 MB) |
+
+## Velocidad
+
+| | Mezcla | Cien mil |
+|---|---|---|
+| Nombres (ya se puede buscar) | 0.1 s | 3.1 s |
+| Contenido | 25.8 s | 11.8 s |
+| Volver a indexar sin cambios | | 0.6 s |
+
+Un solo PDF, `perf_text_labels.pdf`, tomó casi todo el tiempo de la mezcla (24.7 s); el límite es 30 s por archivo.
+
+Matar el programa a media indexación y volver a correrlo dejó el mismo índice, sin releer lo ya hecho. En la
+mezcla, los originales conservaron contenido y fecha; una prueba automática lo repite en cada cambio.
+
+## Calidad del texto
+
+Palabras de la referencia que aparecen en nuestro texto, en archivos con al menos 10 palabras.
+
+| Tipo | Referencia | Comparados | Con ≥ 95 % | Palabras |
+|---|---|---|---|---|
+| Word | LibreOffice | 79 | 92.4 % | 99.8 % |
+| Excel (textos distintos) | openpyxl | 103 | 100 % | 100 % |
+| PowerPoint | python-pptx | 52 | 100 % | 100 % |
+| PDF de pdf.js | poppler | 226 | 87.2 % | 94.2 % |
+
+En Word revisamos 5 de los 6 que no llegan: LibreOffice agrega la numeración de las listas y el texto borrado
+con control de cambios, o repite contenido. No encontramos texto perdido.
+
+El conjunto de pdf.js reúne casos difíciles. En los seis documentos reales la coincidencia fue de 99.7 a 100 %.
+
+## Las dos vías para PDF
+
+IureOCR 0.6.2 publicado, llamado por `--mcp`.
+
+| | Interno (PdfCraft) | IureOCR (PDFium) |
+|---|---|---|
+| Documentos reales | 99.7–100 % | 99.1–100 % |
+| pdf.js con ≥ 95 % | 197 de 226 | 173 de 226 |
+| Las 6 leyes y artículos, 2 lectores | 4.3 s | 28.3 s |
+| Los 1 136 de pdf.js, 4 lectores | 25.9 s | 1.6 s |
+
+**Recomendación:** motor interno por omisión. Usar IureOCR cuando el interno no encuentra texto apenas
+suma 1 archivo de 226, así que como respaldo de texto no se justifica. Su lugar es el **OCR de
+escaneados**, que el motor interno no hace.
+
+### Qué necesita IureOCR para eso
+
+1. **OCR que solo devuelva texto.** Hoy `ocr_file` siempre escribe un PDF o `.txt` junto al original, y
+   IureFiles no puede crear archivos en las carpetas del usuario.
+2. **`extract_text` más rápido en documentos largos.** Vuelve a abrir el PDF en cada llamada, entrega
+   como máximo 200 000 letras por vez y cuenta las letras de cada página con costo cuadrático. Creemos que eso
+   explica los 28.3 s; no lo hemos perfilado.
+3. **Unir palabras cortadas.** PDFium marca el guion de fin de renglón con U+0002 y `extract_text` lo deja
+   pasar. IureFiles ya lo limpia por su lado.
+
+Los tres también le sirven a cualquier otro cliente de IureOCR.
+
+## Cambio respecto al plan
+
+El plan proponía `craft-docx`, `craft-xlsx` y `craft-pptx`. El prototipo lee Word, Excel, PowerPoint y OpenDocument
+con un lector propio (`zip` y `quick-xml`), porque solo hace falta el texto y así la memoria queda acotada. Los de
+craft-libs siguen siendo candidatos para `.doc`, `.xls` y `.ppt` antiguos.
+
+## Qué no se midió
+
+- Una carpeta real de trabajo, ni discos mecánicos.
+- La primera búsqueda con el índice fuera de la memoria del sistema.
+- Windows y macOS, más allá de lo que corra la integración continua.
+- Escaneados: se detectan como `sin_texto`, pero no se leen.
