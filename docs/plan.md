@@ -207,10 +207,49 @@ Ninguno bloquea las fases 1 y 2. La fase 3 puede empezar solo con vínculos loca
 - **IureOCR:** los PDF sin texto se ofrecen para OCR. El texto reconocido se guarda en el índice; el
   original no se toca.
 - **IureTranscribe:** las transcripciones junto a su audio cuentan como contenido de ese audio.
-- **Asistentes de IA:** `iurefiles --mcp`, de solo lectura y **apagado por omisión**. Si el asistente
-  es externo, lo que lea sale del equipo, y la pantalla lo dice.
+- **Asistentes de IA:** búsqueda por MCP, de solo lectura y **apagada por omisión** (§7.1).
 - **Enlaces:** `iurefiles://buscar?q=…` e `iurefiles://entidad?…` solo abren o muestran.
 - **Conector:** alta de `iurefiles` en el catálogo de apps (`AppId`).
+
+### 7.1 Búsqueda por MCP
+
+Permite preguntarle a un asistente «¿qué contratos vencen en marzo?» y que responda con citas a los
+archivos. IureFiles busca y entrega fragmentos; **el modelo lo pone el usuario** (Claude, Copilot, uno
+local…). Así hay preguntas y respuestas sobre los documentos (RAG) sin incluir un modelo propio, y no hace
+falta esperar a la búsqueda por significado de la fase 4, que después mejoraría los resultados.
+
+**Herramientas**, todas de solo lectura:
+
+| Herramienta | Qué entrega |
+|---|---|
+| `buscar_archivos` | Con los operadores de §5: id, nombre, tipo, fecha, fragmento y motivo. Por páginas. |
+| `leer_archivo` | Texto ya indexado de un archivo, por id y por partes. Dice si está cortado o viene de OCR. |
+| `estado_indice` | Cuántos archivos hay a su alcance, cuántos faltan de leer y la fecha del último repaso, para que el asistente no diga «no existe» cuando falta indexar. |
+
+No hay herramientas para abrir, mover, borrar, etiquetar o ligar. Con la fase 3, `buscar_archivos` acepta
+`cliente:`, `proyecto:` y `ticket:`.
+
+**Permiso**
+
+- Apagada por omisión. Se enciende en Ajustes y se elige **carpeta por carpeta**; una carpeta nueva entra apagada.
+- Lo que queda fuera no aparece de ninguna forma: ni en resultados, ni en conteos, ni al pedirlo por id.
+- Al encenderla, la pantalla explica que IureFiles no envía nada, pero que **un asistente en la nube sí
+  recibe lo que lea**. IureFiles no puede saber si el asistente es local, así que avisa siempre.
+- Un registro local muestra qué se buscó y qué archivos se leyeron, y se puede borrar. Hay un botón para
+  apagar todo de inmediato.
+
+**Seguridad**
+
+- Solo se atiende por id lo que está en el índice; nunca una ruta. Un asistente no puede pedir `~/.ssh`.
+- El texto de un documento puede traer instrucciones escondidas para el asistente. Las respuestas lo marcan
+  como contenido de un archivo, no como instrucciones, pero eso **no lo impide**: el riesgo real es un
+  asistente que además pueda enviar correos o navegar. Por eso aquí no hay acciones y el aviso lo menciona.
+- Cantidad de texto por respuesta acotada.
+
+**Cómo funciona.** redb admite un solo proceso, así que la ventana y `iurefiles --mcp` no pueden abrir el índice
+a la vez. Se copia lo que ya hace `iuredesk-mcp-server`: con la app abierta, la llamada pasa por un puente
+local a su proceso; con la app cerrada, se abre el índice solo durante la llamada. El protocolo es
+`iurefficient_connect::mcp_server`, el mismo de IureOCR e IureDesk.
 
 ## 8. Privacidad y seguridad
 
@@ -257,14 +296,16 @@ abandona el buscador propio y se evalúa ofrecer solo los vínculos.
 ### Fase 2 — Organizar
 
 Etiquetas, clientes, proyectos y contactos propios, vínculos que sobreviven a mover y renombrar,
-búsquedas guardadas, duplicados, exportar los vínculos. Windows y macOS.
+búsquedas guardadas, duplicados, exportar los vínculos. Búsqueda por MCP (§7.1). Windows y macOS.
 
 **Listo cuando:** en una prueba que mueve y renombra 1 000 archivos ligados, ninguno queda ligado a
-otro archivo y al menos 99 % conserva su vínculo.
+otro archivo y al menos 99 % conserva su vínculo. En la búsqueda por MCP, una prueba automática comprueba que
+ninguna herramienta revela nada de una carpeta sin permiso, y que funciona con la ventana abierta y cerrada.
 
 ### Fase 3 — Ligar con Iurefficient
 
-Catálogo, sugerencias con motivo, reglas por carpeta, subir copia, panel en IureDesk, MCP. Registrar
+Catálogo, sugerencias con motivo, reglas por carpeta, subir copia, panel en IureDesk, filtros de
+entidades por MCP. Registrar
 referencias si el servidor ya ofrece §6.3.
 
 **Listo cuando:** en una muestra revisada a mano, al menos 90 % de las sugerencias de confianza alta
@@ -282,6 +323,7 @@ OCR en segundo plano, miniaturas de Office, búsqueda por significado, audio y v
 | craft-libs cambia o se abandona | Commit fijo, trait propio, uso limitado a `extract`. |
 | Texto de PDF deficiente | Se mide en la fase 0; IureOCR es la alternativa. |
 | Sugerencias molestas | Solo confianza alta por omisión; el rechazo se recuerda. |
+| Un asistente externo saca texto del equipo | Apagado por omisión, permiso por carpeta, aviso y registro (§7.1). |
 | Primera indexación pesada | Dos pasadas, pausas, recientes primero. |
 | Formatos `.doc`, `.xls`, `.ppt` antiguos | Al principio solo por nombre; craft-libs tiene lectores que habría que evaluar. |
 | Permisos de macOS y empaquetado en Flatpak o MSIX | Limitan leer carpetas; se validan al inicio de la fase 2. |
@@ -296,5 +338,6 @@ OCR en segundo plano, miniaturas de Office, búsqueda por significado, audio y v
 | 4 | Texto de PDF: `craft-pdf` (Rust puro) o IureOCR (pdfium) | Decidir con las cifras de la fase 0 |
 | 5 | Recurso único de referencias externas en el servidor | Sí, antes de construir `email-links` |
 | 6 | Sistema inicial | Linux, como IureDesk |
+| 7 | Búsqueda por MCP: en la fase 2 o antes | Fase 2: necesita el cifrado y los ajustes por carpeta de la fase 1 |
 
 La fase 0 solo necesita la decisión 1 y una carpeta de prueba.
