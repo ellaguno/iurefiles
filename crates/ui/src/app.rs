@@ -883,11 +883,6 @@ impl Main {
         let now = chrono::Local::now();
         let sources = self.core.engine.config().sources;
         let ctx = ui.ctx().clone();
-        let (ui_clip, covered) = (ui.clip_rect(), self.palette.is_open() || self.confirm.is_some());
-        let under_mouse = |r: egui::Rect| {
-            let area = ui_clip.intersect(r);
-            !covered && ctx.pointer_hover_pos().is_some_and(|p| area.contains(p))
-        };
         let (snippets, finder) = (&mut self.snippets, &self.core.finder);
         let rows = &found.rows;
         let out = ListView::new("resultados", &mut self.columns, rows.len())
@@ -900,9 +895,6 @@ impl Main {
                 |row| {
                     let Some(r) = rows.get(row.index) else { return };
                     let c = *row.colors();
-                    if !row.selected && under_mouse(row.rect) {
-                        row.painter().rect_filled(row.rect, 0.0, kinds::hover(&c));
-                    }
                     kinds::paint(row.painter(), kinds::centered(row.cell(0), 18.0), r.rec.kind, c.text_muted, c.accent);
                     let name = r.path.rsplit(['/', '\\']).next().unwrap_or(&r.path);
                     let cell = row.cell(COL_NAME);
@@ -1065,7 +1057,7 @@ fn side_row(
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
     let p = ui.painter();
     if on || r.hovered() {
-        p.rect_filled(rect, 5.0, if on { c.selection } else { kinds::hover(&c) });
+        p.rect_filled(rect, 5.0, if on { c.selection } else { c.hover });
     }
     if r.has_focus() {
         p.rect_stroke(rect, 5.0, egui::Stroke::new(2.0, c.focus), egui::StrokeKind::Inside);

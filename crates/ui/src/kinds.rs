@@ -43,11 +43,6 @@ pub fn paint(p: &Painter, r: Rect, k: Kind, ink: Color32, accent: Color32) {
     }
 }
 
-/// Fondo de lo que está bajo el ratón. El `hover` de la paleta oscura es blanco puro.
-pub fn hover(c: &Palette) -> Color32 {
-    blend(c.surface, if c.dark { Color32::from_white_alpha(12) } else { Color32::from_black_alpha(12) })
-}
-
 /// Fondo de las palabras que se buscaron.
 pub fn mark(c: &Palette) -> Color32 {
     blend(c.surface, c.accent.gamma_multiply(if c.dark { 0.45 } else { 0.25 }))

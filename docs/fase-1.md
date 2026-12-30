@@ -39,5 +39,3 @@ Los archivos originales se comparan antes y después, en contenido y fecha, en u
 - El proceso lector solo queda sin acceso a disco y red en Linux (Landlock).
 - La primera indexación deja memoria reservada hasta cerrar la aplicación.
 - La lista muestra los primeros 2 000 resultados; el total sí es completo.
-- `iurefficient-ui` define el color `hover` del tema oscuro como blanco puro. Aquí se compensa en la
-  lista y la barra lateral; en la paleta de comandos se sigue viendo un renglón blanco.

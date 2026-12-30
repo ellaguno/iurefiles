@@ -78,7 +78,7 @@ pub fn show(ui: &mut Ui, rows: &[Row], list: &mut ListState, thumbs: &mut Thumbs
             let p = ui.painter_at(rect.expand(2.0));
             let selected = list.selection.is_selected(r.rec.id);
             if selected || hover == Some(i) {
-                p.rect_filled(rect, 6.0, if selected { c.selection } else { kinds::hover(&c) });
+                p.rect_filled(rect, 6.0, if selected { c.selection } else { c.hover });
             }
             let pic = Rect::from_min_size(rect.min, vec2(SIDE, SIDE)).shrink(8.0);
             match thumbs.get(ui.ctx(), previews, r) {
