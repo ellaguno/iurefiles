@@ -1,0 +1,4 @@
+Busca dentro de tus documentos y ve el resultado al instante
+Tus imágenes en miniatura, estén en la carpeta que estén
+Reproduce audio y video sin salir de la ventana
+Notas y código con formato, con el texto original a un clic
