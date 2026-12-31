@@ -548,11 +548,14 @@ fn etiquetas_clientes_y_repetidos() {
     h.key_press(Key::Delete);
     until(&mut h, "no se borró nada", true);
     assert!(docs.join("Copias/contrato (2).txt").exists());
+    // Cada espera es un cambio que se ve: así ninguna se cumple con lo de antes.
+    h.key_press(Key::F5);
+    until(&mut h, "Sin encontrar", true);
     fs::rename(docs.with_file_name("firmado.txt"), docs.join("2026/firmado.txt")).unwrap();
     h.key_press(Key::F5);
-    until(&mut h, "Al día", true);
-    until(&mut h, "3 archivos en el índice", true);
+    until(&mut h, "Sin encontrar", false);
     until(&mut h, "Urgente (1)", true);
+    until(&mut h, "Buscar otra vez", true);
     h.get_by_label("Buscar otra vez").click();
     until(&mut h, "1 grupo", true);
     h.get_by_label("Elegir las copias").click();
