@@ -245,7 +245,7 @@ Ninguno bloquea las fases 1 y 2. La fase 3 puede empezar solo con vínculos loca
   ahí. Por MCP.
 - **IureOCR:** los PDF sin texto se ofrecen para OCR. El texto reconocido se guarda en el índice; el
   original no se toca.
-- **IureTranscribe:** las transcripciones junto a su audio cuentan como contenido de ese audio.
+- **IureTranscribe:** las transcripciones junto a su audio cuentan como contenido de ese audio (§7.2).
 - **Asistentes de IA:** búsqueda por MCP, de solo lectura y **apagada por omisión** (§7.1).
 - **Enlaces:** `iurefiles://buscar?q=…` e `iurefiles://entidad?…` solo abren o muestran.
 - **Conector:** alta de `iurefiles` en el catálogo de apps (`AppId`).
@@ -290,6 +290,41 @@ a la vez. Se copia lo que ya hace `iuredesk-mcp-server`: con la app abierta, la 
 local a su proceso; con la app cerrada, se abre el índice solo durante la llamada. El protocolo es el mismo de
 IureOCR e IureDesk, pero escrito aparte en `crates/mcp`: `iurefficient-connect` traería un cliente HTTP a un
 programa que promete no conectarse a internet.
+
+### 7.2 Reuniones de IureTranscribe
+
+IureTranscribe no necesita cambios: deja archivos normales. Junto al audio, o en la carpeta que se elija en sus
+ajustes, quedan `<base>.srt`, `.vtt`, `.txt` o `.json`, `<base>_resumen.md` y `<base>_minuta.md` (en inglés,
+`_summary.md` y `_minutes.md`).
+
+- Si está instalado, IureFiles **ofrece** agregar su carpeta de grabaciones; no la agrega sola. La toma de
+  `recordings_dir` y `output_dir` en su `settings.json`, o de `Música/IureTranscribe` si no se cambió.
+- Sección **Reuniones** en la barra lateral: una fila por reunión, no cinco archivos sueltos. Título, fecha y
+  participantes salen de `jobs.json`, que se lee como contenido hostil y nunca se escribe.
+- La vista previa del audio tiene pestañas Minuta, Resumen y Transcripción. Un clic en una frase lleva a ese
+  momento del audio.
+- Buscar algo que se dijo encuentra la grabación, con la frase y su minuto.
+- Los participantes son un motivo para sugerir cliente o proyecto (§6).
+
+### 7.3 Anexos del correo de IureDesk
+
+Los anexos **no son archivos**: viven dentro de cada mensaje, en el almacén cifrado de IureDesk. Una copia suelta
+solo existe si se guardó o, por unos días, si se abrió. IureFiles no abre ese almacén ni pide su llave; se lo
+pregunta a IureDesk por el puente local que ya usa `iuredesk --mcp`.
+
+- **En IureDesk hacen falta dos operaciones nuevas** de solo lectura: listar anexos por páginas (buzón, remitente,
+  asunto, fecha, nombre, tipo, tamaño, huella) y entregar uno. El puente limita cada respuesta a 16 MB y un anexo
+  puede medir 256 MB: se entrega por partes. Solo cuentan los mensajes ya descargados; nada se baja por esto.
+- **Permiso:** apagado por omisión, y se enciende buzón por buzón.
+- Sección **Anexos del correo**, por buzón, con filtros de remitente, fecha y tipo. Miniatura, vista previa y
+  búsqueda dentro del texto como cualquier archivo, y cada uno dice de qué correo viene.
+- Acciones: abrir (una copia de solo lectura), ver el correo, **guardar en una carpeta**. No se renombran ni se
+  borran desde aquí: son parte del correo.
+- Un anexo ya guardado se reconoce por su huella: «ya lo tienes en Papeles/Acme».
+- Con IureDesk cerrado se siguen encontrando los ya leídos; abrirlos pide abrir IureDesk.
+- El remitente es un motivo fuerte para sugerir cliente o proyecto.
+- Quedan fuera de la búsqueda por MCP (§7.1) salvo que se enciendan aparte.
+- Vienen de fuera: se leen solo en el proceso aislado, y los ejecutables no se abren.
 
 ## 8. Privacidad y seguridad
 
@@ -347,6 +382,7 @@ ninguna herramienta revela nada de una carpeta sin permiso, y que funciona con l
 
 ### Fase 3 — Ligar con Iurefficient
 
+Reuniones de IureTranscribe (§7.2), anexos del correo de IureDesk (§7.3).
 Catálogo, sugerencias con motivo, reglas por carpeta, subir copia, panel en IureDesk, filtros de
 entidades por MCP. Registrar referencias si el servidor ya ofrece §6.3.
 
