@@ -132,8 +132,13 @@ pub fn tree(src: impl BufRead, max: usize) -> Result<(Node, bool), ExtractError>
 }
 
 /// Solo interesa el texto de estos; lo demás son espacios entre elementos.
+/// El texto de un documento, y los datos de un libro.
+fn has_text(name: &str) -> bool {
+    matches!(name, "t" | "v" | "title" | "creator" | "publisher" | "language" | "description")
+}
+
 fn add_text(stack: &mut [Node], t: &str) {
-    if let Some(top) = stack.last_mut().filter(|n| matches!(n.name.as_str(), "t" | "v")) {
+    if let Some(top) = stack.last_mut().filter(|n| has_text(&n.name)) {
         top.text.push_str(t);
     }
 }

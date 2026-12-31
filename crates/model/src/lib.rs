@@ -16,6 +16,10 @@ pub enum Kind {
     Audio,
     Video,
     Comprimido,
+    /// Paquetes, instaladores e imágenes de disco.
+    Instalador,
+    /// Modelos y escenas en 3D.
+    Modelo,
     Otro,
 }
 
@@ -23,7 +27,9 @@ impl Kind {
     pub fn of_ext(ext: &str) -> Kind {
         match ext {
             "pdf" => Kind::Pdf,
-            "docx" | "docm" | "dotx" | "doc" | "odt" | "ott" | "rtf" | "pages" => Kind::Documento,
+            "docx" | "docm" | "dotx" | "doc" | "odt" | "ott" | "rtf" | "pages" | "wpd" | "epub" | "mobi" | "azw3"
+            | "fb2" | "djvu" | "xps" | "mpp" | "mpt" | "mpx" | "iurp" | "vsd" | "vsdx" | "odg" | "eml" | "msg"
+            | "ps" | "eps" => Kind::Documento,
             "xlsx" | "xlsm" | "xltx" | "xlsb" | "xls" | "ods" | "csv" | "tsv" | "numbers" => Kind::Hoja,
             "pptx" | "pptm" | "ppsx" | "potx" | "ppt" | "odp" | "key" => Kind::Presentacion,
             "txt" | "md" | "markdown" | "text" | "log" | "html" | "htm" | "xhtml" | "srt" | "vtt" | "tex" | "rst"
@@ -37,15 +43,26 @@ impl Kind {
             | "mk" | "nix" | "tf" | "hcl" | "awk" | "vb" | "vbs" | "asm" | "diff" | "patch" | "plist" | "xsd"
             | "xsl" | "geojson" => Kind::Codigo,
             "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif" | "avif" | "svg"
-            | "psd" | "ai" | "dng" | "cr2" | "cr3" | "nef" | "arw" => Kind::Imagen,
-            "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" => Kind::Audio,
-            "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" => Kind::Video,
-            "zip" | "7z" | "rar" | "gz" | "tar" | "xz" | "zst" | "bz2" | "tgz" => Kind::Comprimido,
+            | "svgz" | "ico" | "icns" | "tga" | "qoi" | "ppm" | "pgm" | "pbm" | "pnm" | "hdr" | "exr" | "jxl"
+            | "jp2" | "jfif" | "psd" | "psb" | "ai" | "xcf" | "kra" | "ora" | "cdr" | "dng" | "cr2" | "cr3" | "nef"
+            | "arw" | "orf" | "rw2" | "raf" | "srw" | "pef" => Kind::Imagen,
+            "mp3" | "wav" | "flac" | "ogg" | "oga" | "opus" | "m4a" | "m4b" | "aac" | "mid" | "midi" | "kar"
+            | "wma" | "aif" | "aiff" | "aifc" | "amr" | "ape" | "wv" | "mka" | "caf" | "ac3" | "au" => Kind::Audio,
+            "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" | "mpg" | "mpeg" | "wmv" | "flv" | "3gp" | "3g2" | "ogv"
+            | "mts" | "m2ts" | "vob" | "divx" => Kind::Video,
+            "zip" | "7z" | "rar" | "gz" | "tar" | "xz" | "zst" | "bz2" | "tgz" | "txz" | "tbz" | "tbz2" | "tzst"
+            | "lz" | "lzma" | "lz4" | "cab" | "arj" | "lha" | "lzh" | "jar" | "war" | "cbz" | "cbr" => Kind::Comprimido,
+            "deb" | "rpm" | "appimage" | "flatpak" | "flatpakref" | "snap" | "iso" | "img" | "dmg" | "pkg" | "msi"
+            | "msix" | "msixbundle" | "appx" | "appxbundle" | "apk" | "apks" | "xapk" | "aab" | "ipa" | "exe"
+            | "vhd" | "vhdx" | "vmdk" | "vdi" | "qcow2" | "ova" | "nrg" => Kind::Instalador,
+            "blend" | "stl" | "obj" | "glb" | "gltf" | "3mf" | "ply" | "fbx" | "dae" | "3ds" | "usdz" | "usd"
+            | "usdc" | "step" | "stp" | "iges" | "igs" | "fcstd" | "skp" | "dwg" | "dxf" | "max" | "ma" | "mb"
+            | "c4d" | "abc" | "gcode" => Kind::Modelo,
             _ => Kind::Otro,
         }
     }
 
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 13] = [
         Kind::Pdf,
         Kind::Documento,
         Kind::Hoja,
@@ -56,6 +73,8 @@ impl Kind {
         Kind::Audio,
         Kind::Video,
         Kind::Comprimido,
+        Kind::Instalador,
+        Kind::Modelo,
         Kind::Otro,
     ];
 
@@ -64,17 +83,42 @@ impl Kind {
         Some(match w {
             "pdf" | "pdfs" => Kind::Pdf,
             "documento" | "documentos" | "document" | "documents" | "word" => Kind::Documento,
-            "hoja" | "hojas" | "sheet" | "sheets" | "excel" => Kind::Hoja,
-            "presentacion" | "presentaciones" | "presentation" | "presentations" | "powerpoint" => Kind::Presentacion,
+            "hoja" | "hojas" | "sheet" | "sheets" | "excel" | "spreadsheet" | "spreadsheets" => Kind::Hoja,
+            "presentacion" | "presentaciones" | "presentation" | "presentations" | "powerpoint" | "diapositivas"
+            | "slides" => Kind::Presentacion,
             "texto" | "textos" | "text" => Kind::Texto,
             "codigo" | "code" => Kind::Codigo,
-            "imagen" | "imagenes" | "image" | "images" | "foto" | "fotos" => Kind::Imagen,
-            "audio" | "audios" => Kind::Audio,
-            "video" | "videos" => Kind::Video,
+            "imagen" | "imagenes" | "image" | "images" | "foto" | "fotos" | "photo" | "photos" | "picture"
+            | "pictures" => Kind::Imagen,
+            "audio" | "audios" | "musica" | "music" | "cancion" | "canciones" | "song" | "songs" => Kind::Audio,
+            "video" | "videos" | "pelicula" | "peliculas" | "movie" | "movies" => Kind::Video,
             "comprimido" | "comprimidos" | "archive" | "archives" => Kind::Comprimido,
+            "instalador" | "instaladores" | "installer" | "installers" => Kind::Instalador,
+            "modelo" | "modelos" | "3d" => Kind::Modelo,
             "otro" | "otros" | "other" => Kind::Otro,
             _ => return None,
         })
+    }
+
+    /// Las extensiones de un formato que se conoce por otro nombre: `midi` no es la de casi ningún MIDI.
+    pub fn exts_of_word(w: &str) -> &'static [&'static str] {
+        match w {
+            "midi" | "midis" | "mid" => &["mid", "midi", "kar"],
+            "jpg" | "jpeg" | "jpgs" => &["jpg", "jpeg", "jfif"],
+            "tif" | "tiff" => &["tif", "tiff"],
+            "blender" | "blend" => &["blend"],
+            "autocad" | "dwg" => &["dwg", "dxf"],
+            "photoshop" | "psd" => &["psd", "psb"],
+            "illustrator" => &["ai"],
+            "html" | "htm" => &["html", "htm", "xhtml"],
+            "markdown" => &["md", "markdown"],
+            "iso" | "isos" => &["iso"],
+            "project" | "proyecto" | "proyectos" => &["mpp", "mpt", "mpx", "iurp"],
+            "iureproject" => &["iurp"],
+            "raw" => &["dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "srw", "pef"],
+            "epub" | "epubs" | "ebook" | "ebooks" => &["epub", "mobi", "azw3", "fb2"],
+            _ => &[],
+        }
     }
 
     /// Nombre que se guarda en el índice y se escribe en `tipo:`.
@@ -90,6 +134,8 @@ impl Kind {
             Kind::Audio => "audio",
             Kind::Video => "video",
             Kind::Comprimido => "comprimido",
+            Kind::Instalador => "instalador",
+            Kind::Modelo => "modelo",
             Kind::Otro => "otro",
         }
     }
@@ -164,4 +210,30 @@ pub struct FileRecord {
     /// Abrirlo lo descargaría: ni texto ni miniatura.
     #[serde(default)]
     pub remote: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tipos() {
+        for (ext, kind) in [
+            ("mid", Kind::Audio),
+            ("deb", Kind::Instalador),
+            ("iso", Kind::Instalador),
+            ("blend", Kind::Modelo),
+            ("mpp", Kind::Documento),
+            ("svg", Kind::Imagen),
+            // Un `go.mod` no es música, ni una llave pública un documento.
+            ("mod", Kind::Otro),
+            ("pub", Kind::Otro),
+        ] {
+            assert_eq!(Kind::of_ext(ext), kind, "{ext}");
+        }
+        for k in Kind::ALL {
+            assert_eq!(Kind::from_word(k.id()), Some(k));
+        }
+        assert!(Kind::exts_of_word("midi").contains(&"mid"));
+    }
 }

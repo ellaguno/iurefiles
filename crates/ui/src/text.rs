@@ -20,6 +20,8 @@ pub fn kind_label(k: Kind) -> &'static str {
         Kind::Audio => "Audio",
         Kind::Video => "Video",
         Kind::Comprimido => pick("Archives", "Comprimidos"),
+        Kind::Instalador => pick("Installers and disks", "Instaladores y discos"),
+        Kind::Modelo => pick("3D models", "Modelos 3D"),
         Kind::Otro => pick("Other", "Otros"),
     }
 }
@@ -33,6 +35,9 @@ pub fn file_label(r: &FileRecord) -> String {
         Kind::Imagen => pick("Image", "Imagen"),
         Kind::Codigo => pick("Code", "Código"),
         Kind::Comprimido => pick("Archive", "Comprimido"),
+        Kind::Instalador if matches!(r.ext.as_str(), "iso" | "img" | "dmg") => pick("Disc image", "Imagen de disco"),
+        Kind::Instalador => pick("Installer", "Instalador"),
+        Kind::Modelo => pick("3D model", "Modelo 3D"),
         Kind::Otro => {
             let file = pick("File", "Archivo");
             return if r.ext.is_empty() { file.into() } else { format!("{file} {}", r.ext.to_uppercase()) };

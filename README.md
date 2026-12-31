@@ -58,8 +58,9 @@ cargo run --release -p iurefiles-cli -- indexar ~/carpeta-de-prueba
 cargo run --release -p iurefiles-cli -- buscar contrato '"por escrito"' tipo:pdf carpeta:acme -borrador
 ```
 
-- **Operadores:** `tipo:`, `nombre:`, `carpeta:`, `contenido:`, `antes:`, `despues:` y `estado:`; comillas
+- **Operadores:** `tipo:`, `nombre:`, `carpeta:`, `contenido:`, `antes:`, `despues:`, `tamaño:` y `estado:`; comillas
   para frases y `-` para excluir. No importan acentos ni mayúsculas.
+- **Con palabras:** `todos los archivos midi`, `videos de ayer`, `*.mid`, `tamaño:>100mb`.
 - **`informe`** da cifras sin nombres de archivos, para poder compartirlas. `informe --fallos` sí los muestra.
 - **`indexar --iureocr <programa>`** reconoce los PDF escaneados con [IureOCR](https://github.com/ellaguno/iureocr),
   sin crear archivos junto a ellos. Necesita una versión **posterior a la 0.6.2**. Va al final, toma segundos por
