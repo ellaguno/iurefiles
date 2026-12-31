@@ -18,7 +18,9 @@ fn icon(k: Kind) -> Icon {
         Kind::Video => Icon::Video,
         Kind::Comprimido => Icon::Archive,
         Kind::Otro => Icon::Attachment,
-        Kind::Pdf | Kind::Documento | Kind::Texto | Kind::Imagen | Kind::Audio => Icon::Notes,
+        Kind::Pdf | Kind::Documento | Kind::Texto | Kind::Imagen | Kind::Audio | Kind::Instalador | Kind::Modelo => {
+            Icon::Notes
+        }
     }
 }
 
@@ -48,8 +50,47 @@ pub fn paint(p: &Painter, r: Rect, k: Kind, ink: Color32, accent: Color32) {
             p.circle_filled(at(6.7, 17.7), 2.9 * u, accent);
             p.circle_filled(at(16.7, 15.7), 2.9 * u, accent);
         }
+        Kind::Instalador => {
+            // Una caja con una flecha que baja.
+            let side = [(4.0, 11.0), (4.0, 21.0), (20.0, 21.0), (20.0, 11.0)];
+            p.add(Shape::line(side.map(|(x, y)| at(x, y)).to_vec(), s));
+            let down = Stroke::new((2.0 * u).max(1.2), accent);
+            p.line_segment([at(12.0, 3.0), at(12.0, 15.0)], down);
+            p.add(Shape::line([(8.0, 11.0), (12.0, 15.5), (16.0, 11.0)].map(|(x, y)| at(x, y)).to_vec(), down));
+        }
+        Kind::Modelo => {
+            let edge = [(12.0, 2.5), (20.5, 7.0), (20.5, 17.0), (12.0, 21.5), (3.5, 17.0), (3.5, 7.0)];
+            let top = [(12.0, 2.5), (20.5, 7.0), (12.0, 11.5), (3.5, 7.0)].map(|(x, y)| at(x, y)).to_vec();
+            p.add(Shape::convex_polygon(top, accent.gamma_multiply(0.45), Stroke::NONE));
+            p.add(Shape::closed_line(edge.map(|(x, y)| at(x, y)).to_vec(), s));
+            p.add(Shape::line([(3.5, 7.0), (12.0, 11.5), (20.5, 7.0)].map(|(x, y)| at(x, y)).to_vec(), s));
+            p.line_segment([at(12.0, 11.5), at(12.0, 21.5)], s);
+        }
         _ => icons::paint(p, r, icon(k), ink, accent),
     }
+}
+
+/// Un disco compacto, para las imágenes de disco.
+pub fn disc(p: &Painter, r: Rect, ink: Color32, accent: Color32) {
+    let u = r.width().min(r.height()) / 24.0;
+    let (at, s) = (r.center(), Stroke::new((1.4 * u).max(1.2), ink));
+    p.circle_filled(at, 10.0 * u, ink.gamma_multiply(0.12));
+    // El reflejo: dos gajos opuestos.
+    for turn in [-0.9f32, 2.24] {
+        let arc = (0..=8).map(|i| turn + i as f32 * 0.09);
+        let near = arc.clone().map(|a| at + vec2(a.cos(), a.sin()) * 4.2 * u);
+        let far = arc.rev().map(|a| at + vec2(a.cos(), a.sin()) * 9.2 * u);
+        let ring: Vec<_> = near.chain(far).collect();
+        p.add(Shape::Path(egui::epaint::PathShape {
+            points: ring,
+            closed: true,
+            fill: accent.gamma_multiply(0.5),
+            stroke: egui::epaint::PathStroke::NONE,
+        }));
+    }
+    p.circle_stroke(at, 10.0 * u, s);
+    p.circle_stroke(at, 3.2 * u, s);
+    p.circle_filled(at, 1.2 * u, ink);
 }
 
 /// El icono de un comando. Los de copiar, cortar, pegar y carpeta nueva tampoco están en la suite.
@@ -84,6 +125,12 @@ pub fn paint_cmd(p: &Painter, r: Rect, cmd: Cmd, ink: Color32, accent: Color32) 
             p.rect_filled(Rect::from_two_pos(at(8.5, 2.5), at(15.5, 7.0)), 1.5 * u, accent);
             line(&[(8.5, 12.0), (15.5, 12.0)], s);
             line(&[(8.5, 16.0), (13.5, 16.0)], s);
+        }
+        Cmd::ViewMap => {
+            sheet((3.0, 4.0), (21.0, 20.0), s);
+            line(&[(13.0, 4.0), (13.0, 20.0)], s);
+            line(&[(13.0, 13.0), (21.0, 13.0)], s);
+            p.rect_filled(Rect::from_two_pos(at(5.0, 6.0), at(11.0, 18.0)), 1.0, accent);
         }
         _ => icons::paint(p, r, cmd.icon(), ink, accent),
     }
@@ -121,7 +168,12 @@ pub fn cmd_button(ui: &mut Ui, cmd: Cmd) -> Response {
 
 /// El icono de un renglón: el de su tipo, o una carpeta.
 pub fn paint_row(p: &Painter, r: Rect, row: &Row, ink: Color32, accent: Color32) {
-    if row.dir { icons::paint(p, r, Icon::Folder, accent, accent) } else { paint(p, r, row.rec.kind, ink, accent) }
+    match row.rec.ext.as_str() {
+        _ if row.dir => icons::paint(p, r, Icon::Folder, accent, accent),
+        "iso" | "img" | "dmg" => disc(p, r, ink, accent),
+        "iurp" | "mpp" | "mpt" | "mpx" => icons::paint(p, r, Icon::Gantt, ink, accent),
+        _ => paint(p, r, row.rec.kind, ink, accent),
+    }
 }
 
 /// De lo que no tiene icono propio, el de la aplicación que lo abre.

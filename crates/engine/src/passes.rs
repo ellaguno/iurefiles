@@ -40,13 +40,25 @@ impl Known {
     pub fn names(&mut self, store: &Store, root: &Path, scan: &Scan) -> Result<Changes> {
         let mut c = Changes::default();
         let mut puts: Vec<(String, FileRecord)> = Vec::new();
+        // Lo que ahora es de otro tipo conserva su texto.
+        let mut kinds: Vec<(String, FileRecord, String)> = Vec::new();
         let mut seen = std::collections::HashSet::with_capacity(scan.files.len());
         for f in &scan.files {
             let path = f.path.to_string_lossy().into_owned();
             let old = self.files.get(&path);
             // «Remoto» puede cambiar sin que cambie el archivo: la unidad se desmontó o se descargó.
-            let same = old.is_some_and(|o| o.size == f.size && o.mtime == f.mtime && o.remote == f.remote);
-            if !same {
+            // Y una versión nueva puede leer un formato del que antes solo se guardaba el nombre.
+            let same = old.is_some_and(|o| {
+                let learned = o.status == Status::SoloNombre && can_read(&o.ext);
+                o.size == f.size && o.mtime == f.mtime && o.remote == f.remote && !learned
+            });
+            if same {
+                if let Some(o) = old.filter(|o| o.kind != Kind::of_ext(&o.ext)) {
+                    let rec = FileRecord { kind: Kind::of_ext(&o.ext), ..o.clone() };
+                    let body = store.body(rec.id)?.unwrap_or_default();
+                    kinds.push((path.clone(), rec, body));
+                }
+            } else {
                 let id = old.map(|o| o.id).unwrap_or_else(|| {
                     self.next += 1;
                     self.next - 1
@@ -65,14 +77,18 @@ impl Known {
             })
             .cloned()
             .collect();
-        c.updated = puts.len() as u64;
+        c.updated = (puts.len() + kinds.len()) as u64;
         c.removed = gone.len() as u64;
-        if puts.is_empty() && gone.is_empty() {
+        if c == Changes::default() {
             return Ok(c);
         }
         let mut w = store.writer()?;
         for (path, rec) in puts {
             w.put(&path, &rec, "")?;
+            self.files.insert(path, rec);
+        }
+        for (path, rec, body) in kinds {
+            w.put(&path, &rec, &body)?;
             self.files.insert(path, rec);
         }
         for path in gone {

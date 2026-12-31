@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use iurefiles_engine::passes::ReadOptions;
 use iurefiles_engine::{Answer, Ask, Command, Engine, Finder, Options, Pause, Phase, SourceState, Wake};
 use iurefiles_extract::pool::WorkerCommand;
+use iurefiles_model::Kind;
 use iurefiles_store::{Search, Store, StoreKey};
 
 const WORKER: &str = r#"while read -r l; do
@@ -130,6 +131,27 @@ fn recuerda_todo_al_reabrir() {
     assert_eq!(r.find("manzana"), ["a.txt"]);
 }
 
+/// Una versión nueva reconoce más tipos: lo ya leído cambia de tipo sin leerse otra vez.
+#[test]
+fn cambia_de_tipo_sin_volver_a_leer() {
+    let t = T::new();
+    t.write("a.txt", "manzana");
+    let r = t.start();
+    r.engine.send(Command::Add(t.docs.clone()));
+    r.until("leer", |r| r.find("manzana") == ["a.txt"]);
+    let path = t.docs.join("a.txt").to_string_lossy().into_owned();
+    let mut rec = r.store.files().unwrap().remove(&path).unwrap();
+    drop(r.engine);
+    rec.kind = Kind::Otro;
+    let mut w = r.store.writer().unwrap();
+    w.put(&path, &rec, "manzana vieja").unwrap();
+    w.finish().unwrap();
+    drop(r.store);
+    let r = t.start();
+    r.until("cambiar de tipo", |r| r.find("tipo:texto") == ["a.txt"]);
+    assert_eq!(r.find("vieja"), ["a.txt"]);
+}
+
 #[test]
 fn excluir_y_olvidar() {
     let t = T::new();
@@ -216,7 +238,7 @@ fn buscador_en_segundo_plano() {
     f.ask(Ask::Body { text: "verde".into(), id });
     let Answer::Body { body, marks, cut: false, .. } = get() else { panic!() };
     assert_eq!(&body[marks[0].clone()], "verde");
-    f.ask(Ask::Find(Search { text: "antes:ayer".into(), ..Search::default() }));
+    f.ask(Ask::Find(Search { text: "antes:nunca".into(), ..Search::default() }));
     assert!(matches!(get(), Answer::Failed { .. }));
 }
 

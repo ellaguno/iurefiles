@@ -142,12 +142,16 @@ fn recorrido_completo() {
     until(&mut h, "2 resultados", true);
     h.get_by_label("Hojas de cálculo (1)").click();
     until(&mut h, "No se encontró nada", true);
-    h.get_by_label("Quitar búsqueda y filtros").click();
+    // Lo que esconde un filtro se dice, y se quita sin volver a escribir.
+    until(&mut h, "Sin los filtros sí hay resultados: 2.", true);
+    h.get_by_label("Buscar en todo").click();
+    until(&mut h, "2 resultados", true);
+    h.key_press(Key::Escape);
     until(&mut h, "3 resultados", true);
 
     // Un operador mal escrito se explica.
-    type_in(&mut h, "antes:ayer");
-    until(&mut h, "ayer", true);
+    type_in(&mut h, "antes:nunca");
+    until(&mut h, "nunca", true);
 
     // Borrar todo deja la ventana como el primer día, y los archivos intactos.
     h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Comma);
@@ -466,4 +470,42 @@ fn agrandar_ver_datos_y_quitar_carpeta() {
     h.get_by_label("Quitar").click();
     until(&mut h, "Papeles (2)", false);
     assert!(docs.join("a.txt").exists());
+}
+
+#[test]
+fn mapa_y_palabras_de_tipo() {
+    let big = "x".repeat(40_000);
+    let (_d, _docs, mut h) =
+        with_folder(&[("v/a.mp4", &big), ("v/Enya.OrinocoFlow.mid", "MThd"), ("t/nota.txt", "hola")]);
+    let ctrl = egui::Modifiers::COMMAND;
+    // Se busca por su tipo con palabras, y se dice qué se entendió.
+    h.key_press_modifiers(ctrl, Key::F);
+    h.step();
+    type_in(&mut h, "todos los archivos midi");
+    until(&mut h, "Solo: .mid", true);
+    until(&mut h, "1 resultado", true);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+
+    // El tipo se quita desde su propia etiqueta, desde «Todos los tipos» o con Esc.
+    h.get_by_label("Audio (1)").click();
+    until(&mut h, "Quitar el filtro: Audio", true);
+    h.get_by_label("Quitar el filtro: Audio").click();
+    until(&mut h, "Quitar el filtro: Audio", false);
+    h.get_by_label("Video (1)").click();
+    until(&mut h, "Quitar el filtro: Video", true);
+    h.get_by_label("Todos los tipos (3)").click();
+    until(&mut h, "Quitar el filtro: Video", false);
+
+    h.key_press_modifiers(ctrl, Key::Num3);
+    until(&mut h, "Mapa de tamaños", true);
+    until(&mut h, "3 archivos · 40 KB", true);
+    h.get_by_label("Por tipo").click();
+    until(&mut h, "Video 40 KB", true);
+    // El archivo grande ocupa casi todo: un clic en medio lo elige.
+    let at = h.get_by_label("Mapa de tamaños").rect().center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.drop_at(at);
+    until(&mut h, "a.mp4", true);
 }

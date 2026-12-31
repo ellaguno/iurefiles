@@ -16,7 +16,7 @@ use iurefiles_extract::{MAX_FILE, PictureRequest, can_picture, can_read, can_vie
 use iurefiles_model::{FileRecord, Kind};
 use iurefiles_store::Store;
 
-use crate::{Wake, is_indexed};
+use crate::{Wake, is_indexed, outside};
 
 /// Letras de un archivo fuera del índice.
 const MAX_BODY: usize = 100_000;
@@ -38,6 +38,8 @@ pub enum Want {
     Text,
     /// El archivo listo para mirarse, si se muestra por su contenido.
     View,
+    /// La escena dibujada por Blender. Solo si el usuario lo pide: puede tardar.
+    Blender,
 }
 
 /// Imagen lista para dibujar: RGBA de 8 bits.
@@ -83,7 +85,9 @@ pub fn can_view_now(rec: &FileRecord) -> bool {
 
 /// ¿Tiene miniatura? También lo que se lee: el principio de su texto, dibujado.
 pub fn can_thumb(rec: &FileRecord) -> bool {
-    can_preview(rec) || !rec.remote && rec.size > 0 && rec.size <= MAX_FILE && can_read(&rec.ext)
+    // De un modelo se lee solo lo necesario, mida lo que mida.
+    let fits = rec.size <= MAX_FILE || rec.kind == Kind::Modelo;
+    can_preview(rec) || !rec.remote && rec.size > 0 && fits && iurefiles_extract::can_thumb(&rec.ext)
 }
 
 /// ¿Vale la pena pedir la imagen de este archivo?
@@ -134,7 +138,7 @@ impl Previews {
         let job = Job { id, mtime, ext, path: PathBuf::from(path), want, indexed: is_indexed(rec) };
         let mut q = self.queue.0.lock().unwrap_or_else(PoisonError::into_inner);
         let dropped = match want {
-            Want::Page { .. } | Want::Text | Want::View => q.page.replace(job),
+            Want::Page { .. } | Want::Text | Want::View | Want::Blender => q.page.replace(job),
             Want::Thumb => {
                 q.thumbs.push_back(job);
                 if q.thumbs.len() > MAX_THUMBS { q.thumbs.pop_front() } else { None }
@@ -194,6 +198,11 @@ fn serve(
         let (mut text, mut view) = (String::new(), None);
         let mut photos = Vec::new();
         let image = match j.want {
+            Want::Blender => outside::draw(&j.path, &halt).and_then(|d| d.map(|d| decode(&d, 1)).transpose()),
+            Want::View if outside::is_plan(&j.ext) => outside::plan(&mut pictures, &j.path, &halt).map(|v| {
+                view = v.map(Box::new);
+                None
+            }),
             Want::View => pictures.view(&j.path, &j.ext, &halt).map(|v| {
                 view = v.map(|mut v| {
                     photos = std::mem::take(&mut v.images).iter().map(|p| decode(&p.0, 1).ok()).collect();

@@ -7,6 +7,8 @@ mod browse;
 mod config;
 mod finder;
 mod indexer;
+mod map;
+mod outside;
 pub mod passes;
 pub mod places;
 mod power;
@@ -17,6 +19,8 @@ pub use browse::{Listing, Look, is_indexed, list};
 pub use config::{Config, SourceError, clean};
 pub use finder::{Answer, Ask, Finder, Row};
 pub use indexer::{Command, Engine, Options, Pause, Phase, SourceState, SourceStatus, Status};
+pub use map::{Map, Node, map};
+pub use outside::blender;
 pub use previews::{Image, Previews, Ready, Want, can_preview, can_read_now, can_thumb, can_view_now};
 
 /// Avisa a la interfaz de que hay algo nuevo que dibujar. Se llama desde cualquier hilo.

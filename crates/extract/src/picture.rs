@@ -13,7 +13,7 @@ use image::{DynamicImage, ImageDecoder, ImageReader, Limits, Rgb, RgbImage};
 use pdfcraft_render::{PageRenderer, RenderConfig, RenderRequest};
 use serde::{Deserialize, Serialize};
 
-use crate::{ExtractError, slides, thumb};
+use crate::{ExtractError, card, graphic, slides, thumb};
 
 /// Lado más grande que se puede pedir.
 pub const MAX_PX: u32 = 4096;
@@ -54,14 +54,50 @@ pub(crate) mod b64 {
 
 /// ¿Se puede hacer una imagen de un archivo con esta extensión?
 pub fn can_picture(ext: &str) -> bool {
-    matches!(ext, "pdf" | "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif")
+    matches!(
+        ext,
+        "pdf"
+            | "jpg"
+            | "jpeg"
+            | "jfif"
+            | "png"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "tif"
+            | "tiff"
+            | "heic"
+            | "heif"
+            | "ico"
+            | "tga"
+            | "qoi"
+            | "hdr"
+            | "ppm"
+            | "pgm"
+            | "pbm"
+            | "pnm"
+            | "svg"
+            | "svgz"
+            | "ai"
+            | "icns"
+            | "psd"
+            | "psb"
+            | "ttf"
+            | "otf"
+            | "ttc"
+    ) || is_raw(ext)
         || slides::is_slides(ext)
         || iurefiles_media::is_video(ext)
 }
 
+/// Fotos sin revelar.
+fn is_raw(ext: &str) -> bool {
+    matches!(ext, "dng" | "cr2" | "cr3" | "nef" | "arw" | "orf" | "rw2" | "raf" | "srw" | "pef")
+}
+
 /// ¿Y una miniatura? También de lo que se lee: su primera página, dibujada.
 pub fn can_thumb(ext: &str) -> bool {
-    can_picture(ext) || crate::can_read(ext)
+    can_picture(ext) || crate::can_read(ext) || card::has_image(ext)
 }
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -69,7 +105,16 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 pub(crate) fn picture(path: &Path, ext: &str, r: PictureRequest) -> Res<Picture> {
     let px = r.px.clamp(16, MAX_PX);
     let (img, pages) = match ext {
-        "pdf" => pdf(crate::read_all(path)?, r.page, px)?,
+        // Los de Illustrator llevan dentro un PDF.
+        "pdf" | "ai" => pdf(crate::read_all(path)?, r.page, px)?,
+        "svg" | "svgz" => (graphic::svg(&crate::read_all(path)?, px).map_err(why)?, 1),
+        "psd" | "psb" => (graphic::psd(&crate::read_all(path)?).map_err(why)?, 1),
+        "ttf" | "otf" | "ttc" => (graphic::font(&crate::read_all(path)?, px).map_err(why)?, 1),
+        "icns" => (graphic::biggest_png(&crate::read_all(path)?).ok_or("sin imagen")?, 1),
+        e if is_raw(e) => (graphic::raw(&crate::read_all(path)?).map_err(why)?, 1),
+        // Su formato no tiene una marca al principio.
+        "tga" => (image::load_from_memory_with_format(&crate::read_all(path)?, image::ImageFormat::Tga)?, 1),
+        e if card::has_image(e) => (card::image(path, e, px).map_err(why)?, 1),
         "heic" | "heif" => (heif(&crate::read_all(path)?, px)?, 1),
         e if slides::is_slides(e) => slides::draw(path, r.page, px).map_err(why)?,
         e if iurefiles_media::is_video(e) => (video(path, px)?, 1),

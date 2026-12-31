@@ -247,3 +247,58 @@ fn fragmento_de_lo_mas_relevante() {
     assert!(s.snippet("zzz", 1, 80).unwrap().is_none());
     assert!(s.snippet("tipo:txt", 1, 80).unwrap().is_none());
 }
+
+/// Lo que se diría en voz alta.
+#[test]
+fn filtro_por_nombre_fuera_del_indice() {
+    let fits = |text: &str, name: &str| {
+        NameFilter::new(text).fits(name, name.rsplit_once('.').map_or("", |n| n.1), 1_000_000_000_000)
+    };
+    for text in ["", "enya", "flow", "midi", "todos los archivos midi", "audio enya", "*.mid", "midi de 2001", "-pdf"] {
+        assert!(fits(text, "Enya.OrinocoFlow.mid"), "{text}");
+    }
+    for text in ["video", "enya pdf", "hoy enya midi", "-enya"] {
+        assert!(!fits(text, "Enya.OrinocoFlow.mid"), "{text}");
+    }
+    assert!(fits("acta", "ACTA final.txt") && fits("camion", "Camión.jpg") && fits("a.b", "x a.b.c"));
+}
+
+#[test]
+fn busca_por_tipo_con_palabras() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::create(d.path(), None).unwrap();
+    let mut w = s.writer().unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut put = |id, path: &str, size, mtime, body: &str| {
+        let ext = path.rsplit('.').next().unwrap();
+        w.put(path, &FileRecord { size, ..rec(id, ext, mtime) }, body).unwrap();
+    };
+    put(1, "/d/Descargas/Enya.OrinocoFlow.mid", 30_000, 5, "");
+    put(2, "/d/Descargas/teclado.txt", 900, 5, "Conecta el teclado midi al puerto");
+    put(3, "/d/Musica/Enya - Caribbean Blue.mp3", 5_000_000, 5, "");
+    put(4, "/d/Fotos/playa.jpg", 3_000_000, now, "");
+    put(5, "/d/Fotos/roma.png", 9_000_000, 5, "");
+    put(6, "/d/Papeles/contrato de renta.pdf", 80_000, 5, "todos los firmantes");
+    w.finish().unwrap();
+    for q in ["todos los archivos midi", "archivos midi", "all midi files", "*.mid", "tipo:midi", "archivos .mid"] {
+        assert_eq!(names(&s, q), ["Enya.OrinocoFlow.mid"], "{q}");
+    }
+    for q in ["orinoco", "orinoco flow", "enya flow", "orinocoflow", "archivos midi de enya", "enya mid"] {
+        assert_eq!(names(&s, q), ["Enya.OrinocoFlow.mid"], "{q}");
+    }
+    // Sin decir «archivos», la palabra también se busca.
+    assert_eq!(names(&s, "midi"), ["Enya.OrinocoFlow.mid", "teclado.txt"]);
+    assert_eq!(names(&s, "\"midi\""), ["teclado.txt"]);
+    assert_eq!(names(&s, "musica de enya"), ["Enya - Caribbean Blue.mp3", "Enya.OrinocoFlow.mid"]);
+    assert_eq!(names(&s, "fotos de hoy"), ["playa.jpg"]);
+    assert_eq!(names(&s, "todas las fotos png"), ["roma.png"]);
+    assert_eq!(names(&s, "todos los contratos"), ["contrato de renta.pdf"]);
+    assert_eq!(names(&s, "contrato de renta"), ["contrato de renta.pdf"]);
+    assert_eq!(names(&s, "todos los archivos").len(), 6);
+    assert_eq!(names(&s, "tamaño:>4mb"), ["Enya - Caribbean Blue.mp3", "roma.png"]);
+    assert_eq!(names(&s, "tamaño:<1kb"), ["teclado.txt"]);
+    assert!(s.search("tamaño:mucho", 5).is_err());
+    assert_eq!(understood("todos los archivos midi").exts, ["mid", "midi", "kar"]);
+    assert_eq!(understood("todos los videos").kinds, [Kind::Video]);
+    assert_eq!(understood("contrato pdf"), Understood::default());
+}

@@ -30,12 +30,14 @@ use tantivy::tokenizer::{
 use tantivy::{DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
 
 pub use iurefiles_crypt::StoreKey;
-pub use query::QueryError;
+pub use query::{NameFilter, QueryError, Understood, understood};
 
 const FILES: TableDefinition<u64, &[u8]> = TableDefinition::new("files");
 const META: TableDefinition<&str, &str> = TableDefinition::new("meta");
 /// id → (mtime del archivo, imagen).
-const THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs");
+const THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs2");
+/// Las de antes no conocían todos los formatos de ahora: se rehacen.
+const OLD_THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs");
 const FILES_FILE: &str = "archivos.redb";
 const THUMBS_FILE: &str = "miniaturas.redb";
 const CACHE_TAG: &str = "CACHEDIR.TAG";
@@ -213,6 +215,7 @@ impl Store {
         tx.open_table(META)?;
         tx.commit()?;
         let tx = thumbs.begin_write()?;
+        tx.delete_table(OLD_THUMBS)?;
         tx.open_table(THUMBS)?;
         tx.commit()?;
         let (schema, f) = schema();

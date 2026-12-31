@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
+use crate::card::Card;
 use crate::ooxml::Package;
-use crate::{ExtractError, picture, plain, sheets, word};
+use crate::{ExtractError, card, picture, plain, sheets, word};
 
 /// Lo que se muestra de un archivo, en bytes.
 const MAX_VIEW: usize = 512 * 1024;
@@ -75,6 +76,8 @@ pub enum ViewKind {
     Documento,
     /// Excel o CSV: una o varias cuadrículas.
     Hoja,
+    /// Ni texto ni imagen: sus datos y lo que lleva dentro, en `card`.
+    Ficha,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -99,6 +102,8 @@ pub struct View {
     pub images: Vec<Photo>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sheets: Vec<Sheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<Box<Card>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -215,7 +220,12 @@ pub(crate) fn view(path: &Path, ext: &str) -> Result<View, ExtractError> {
         let cut = sheets.iter().any(|s| s.cut);
         return Ok(View { kind: ViewKind::Hoja, sheets, cut, ..View::default() });
     }
-    text(path, ext)
+    // Si por dentro está dañado, al menos se dice qué es.
+    match card::view(path, ext) {
+        Ok(Some(v)) => Ok(v),
+        Err(ExtractError::Protected) => Err(ExtractError::Protected),
+        _ => text(path, ext),
+    }
 }
 
 fn photos(pack: &mut Package, parts: &[String]) -> Vec<Photo> {

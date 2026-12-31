@@ -29,6 +29,7 @@ pub enum Cmd {
     TogglePause,
     ViewList,
     ViewGrid,
+    ViewMap,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -38,7 +39,7 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 29] = [
+    pub const ALL: [Cmd; 30] = [
         Cmd::Open,
         Cmd::Reveal,
         Cmd::CopyPath,
@@ -62,6 +63,7 @@ impl Cmd {
         Cmd::TogglePause,
         Cmd::ViewList,
         Cmd::ViewGrid,
+        Cmd::ViewMap,
         Cmd::ZoomIn,
         Cmd::ZoomOut,
         Cmd::ZoomReset,
@@ -95,6 +97,7 @@ impl Cmd {
             Cmd::TogglePause => "index.pause",
             Cmd::ViewList => "view.list",
             Cmd::ViewGrid => "view.grid",
+            Cmd::ViewMap => "view.map",
             Cmd::ZoomIn => "view.zoom_in",
             Cmd::ZoomOut => "view.zoom_out",
             Cmd::ZoomReset => "view.zoom_reset",
@@ -129,6 +132,7 @@ impl Cmd {
             Cmd::TogglePause => pick("Pause or resume reading", "Pausar o continuar la lectura"),
             Cmd::ViewList => pick("View as list", "Ver como lista"),
             Cmd::ViewGrid => pick("View as thumbnails", "Ver como miniaturas"),
+            Cmd::ViewMap => pick("View as size map", "Ver como mapa de tamaños"),
             Cmd::ZoomIn => pick("Larger files", "Agrandar los archivos"),
             Cmd::ZoomOut => pick("Smaller files", "Achicar los archivos"),
             Cmd::ZoomReset => pick("Normal file size", "Tamaño normal de los archivos"),
@@ -161,7 +165,7 @@ impl Cmd {
             Cmd::Rescan => Icon::Sync,
             Cmd::TogglePause => Icon::Clock,
             Cmd::ViewList => Icon::List,
-            Cmd::ViewGrid | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => Icon::Board,
+            Cmd::ViewGrid | Cmd::ViewMap | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => Icon::Board,
             Cmd::TogglePreview => Icon::Eye,
             Cmd::ClearFilters => Icon::Close,
             Cmd::Settings => Icon::Settings,
@@ -189,6 +193,7 @@ impl Cmd {
             Cmd::Rescan => KeyboardShortcut::new(Modifiers::NONE, Key::F5),
             Cmd::ViewList => KeyboardShortcut::new(ctrl, Key::Num1),
             Cmd::ViewGrid => KeyboardShortcut::new(ctrl, Key::Num2),
+            Cmd::ViewMap => KeyboardShortcut::new(ctrl, Key::Num3),
             Cmd::ZoomIn => KeyboardShortcut::new(ctrl, Key::Plus),
             Cmd::ZoomOut => KeyboardShortcut::new(ctrl, Key::Minus),
             Cmd::ZoomReset => KeyboardShortcut::new(ctrl, Key::Num0),
