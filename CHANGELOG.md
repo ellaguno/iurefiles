@@ -2,12 +2,15 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
+## Sin publicar
+
+- **Páginas HTML dibujadas** en la vista previa y en las miniaturas, con su código a un clic. Usa los estilos e
+  imágenes guardados junto a la página; no ejecuta JavaScript ni se conecta a la red. Las miniaturas se rehacen.
+
 ## 0.4.0
 
 Tus archivos, organizados por cliente y proyecto sin moverlos de donde están.
 
-- **Páginas HTML dibujadas** en la vista previa y en las miniaturas, con su código a un clic. Usa los estilos e
-  imágenes guardados junto a la página; no ejecuta JavaScript ni se conecta a la red. Las miniaturas se rehacen.
 - **Etiquetas, clientes, proyectos y contactos** (Ctrl+T). Siguen a su archivo aunque cambie de nombre o de lugar
   fuera de IureFiles; con dudas, pregunta. Se buscan con `cliente:`, `etiqueta:`, `sin:vinculo`…
 - **Búsquedas guardadas** (Ctrl+S) en la barra lateral.
