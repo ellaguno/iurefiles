@@ -119,6 +119,8 @@ pub struct SourceStatus {
 /// Cómo va todo.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
+    /// Ya se sabe cuántos archivos hay. Antes, las cuentas están en cero; buscar sí se puede.
+    pub ready: bool,
     pub phase: Phase,
     pub paused: Option<Pause>,
     pub files: u64,
@@ -154,9 +156,12 @@ pub struct Engine {
 impl Engine {
     pub fn start(store: Arc<Store>, op: Options, wake: Wake) -> std::io::Result<Self> {
         let own = clean(std::fs::canonicalize(&op.own)?);
+        let config = Config::load(&store);
+        // Las carpetas se conocen desde ya; contar lo que tienen toma más.
+        let sources = config.sources.iter().map(|p| SourceStatus { path: p.clone(), ..SourceStatus::default() });
         let shared = Arc::new(Shared {
-            status: Mutex::default(),
-            config: Mutex::new(Config::load(&store)),
+            status: Mutex::new(Status { sources: sources.collect(), ..Status::default() }),
+            config: Mutex::new(config),
             stop: AtomicBool::new(false),
             wake,
         });
@@ -258,15 +263,19 @@ struct Indexer {
 
 impl Indexer {
     fn run(&mut self, rx: &Receiver<Msg>) {
+        for s in self.config().sources {
+            self.track(s);
+        }
         match Known::load(&self.store) {
             Ok(k) => self.known = k,
             // Sin saber qué hay, escribir duplicaría archivos.
             Err(e) => return self.fail(&e),
         }
-        for s in self.config().sources {
-            self.track(s);
-        }
         self.recount();
+        self.publish(|s| s.ready = true);
+        if let Err(e) = self.store.tidy() {
+            self.fail(&e);
+        }
         loop {
             // Primero se apaga: si llega algo después, lo vuelve a encender.
             self.shared.stop.store(false, Ordering::Relaxed);

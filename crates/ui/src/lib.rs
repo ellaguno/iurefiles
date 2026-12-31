@@ -11,6 +11,7 @@ mod commands;
 pub mod desktop;
 mod details;
 mod doc;
+mod early;
 mod filters;
 mod grid;
 mod header;

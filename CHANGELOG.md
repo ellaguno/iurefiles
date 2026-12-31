@@ -2,6 +2,15 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
+## Sin publicar
+
+- Se puede usar en cuanto se abre: mientras se desbloquea el llavero y abre el índice ya recorres tus
+  carpetas, abres archivos y escribes lo que buscas. Al terminar, sigue donde te quedaste.
+- Ya no aparece un momento la pantalla de bienvenida antes de tus archivos.
+- Si el equipo o la aplicación se cierran de golpe, la siguiente vez abre igual de rápido.
+- Guarda aparte, sin cifrar, los colores y la letra que elegiste, para dibujar la ventana desde el
+  primer momento. No lleva rutas ni nombres.
+
 ## 0.4.0
 
 Tus archivos, organizados por cliente y proyecto sin moverlos de donde están.

@@ -14,7 +14,7 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{Result, analyzer, query};
+use crate::{Result, analyzer, query, write};
 
 const LABELS: TableDefinition<u64, &[u8]> = TableDefinition::new("labels");
 const LINKED: TableDefinition<u64, &[u8]> = TableDefinition::new("linked");
@@ -283,12 +283,17 @@ pub struct Org {
 
 impl Org {
     pub(crate) fn open(db: Database) -> Result<Self> {
-        let tx = db.begin_write()?;
-        for t in [LABELS, LINKED, SAVED, LOG] {
-            tx.open_table(t)?;
+        let all = [LABELS, LINKED, SAVED, LOG];
+        let tx = db.begin_read()?;
+        if tx.open_table(NEXT).is_err() || all.iter().any(|t| tx.open_table(*t).is_err()) {
+            let tx = write(&db)?;
+            for t in all {
+                tx.open_table(t)?;
+            }
+            tx.open_table(NEXT)?;
+            tx.commit()?;
         }
-        let next = tx.open_table(NEXT)?.get("id")?.map_or(0, |v| v.value());
-        tx.commit()?;
+        let next = db.begin_read()?.open_table(NEXT)?.get("id")?.map_or(0, |v| v.value());
         let mut s = State {
             labels: load(&db, LABELS)?,
             files: load(&db, LINKED)?,
@@ -319,7 +324,7 @@ impl Org {
         if dirty.is_empty() {
             return Ok(r);
         }
-        let tx = self.db.begin_write()?;
+        let tx = write(&self.db)?;
         {
             let (mut l, mut f, mut v) = (tx.open_table(LABELS)?, tx.open_table(LINKED)?, tx.open_table(SAVED)?);
             for d in dirty {
@@ -339,7 +344,7 @@ impl Org {
     }
 
     pub fn log(&self, e: &LogEntry) -> Result<()> {
-        let tx = self.db.begin_write()?;
+        let tx = write(&self.db)?;
         {
             let mut t = tx.open_table(LOG)?;
             let id = t.last()?.map_or(0, |(k, _)| k.value()) + 1;
@@ -355,7 +360,7 @@ impl Org {
     }
 
     pub fn clear_log(&self) -> Result<()> {
-        let tx = self.db.begin_write()?;
+        let tx = write(&self.db)?;
         tx.open_table(LOG)?.retain(|_, _| false)?;
         Ok(tx.commit()?)
     }

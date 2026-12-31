@@ -34,10 +34,13 @@ struct TestHost {
     wiped: AtomicUsize,
     /// Falla así la primera vez.
     first: std::sync::Mutex<Option<Blocked>>,
+    /// Mientras alguien lo tenga, el índice no abre: como un llavero que espera su contraseña.
+    locked: std::sync::Mutex<()>,
 }
 
 impl Host for TestHost {
     fn open(&self, wake: Wake) -> Result<Core, Blocked> {
+        drop(self.locked.lock().unwrap());
         if let Some(b) = self.first.lock().unwrap().take() {
             return Err(b);
         }
@@ -66,7 +69,13 @@ impl Host for TestHost {
 
 fn host(dir: &Path, first: Option<Blocked>) -> Arc<TestHost> {
     let key = StoreKey::generate().unwrap();
-    Arc::new(TestHost { dir: dir.join("indice"), key, wiped: AtomicUsize::new(0), first: first.into() })
+    Arc::new(TestHost {
+        dir: dir.join("indice"),
+        key,
+        wiped: AtomicUsize::new(0),
+        first: first.into(),
+        locked: Default::default(),
+    })
 }
 
 fn window(host: Arc<TestHost>) -> Harness<'static> {
@@ -165,6 +174,38 @@ fn recorrido_completo() {
     until(&mut h, "¿En qué carpetas quieres buscar?", true);
     assert_eq!(host.wiped.load(Ordering::Relaxed), 1);
     assert_eq!(fs::read_to_string(docs.join("minuta.md")).unwrap(), "se habló de la renta");
+}
+
+#[test]
+fn se_usa_mientras_abre() {
+    let d = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(d.path()).unwrap();
+    let docs = root.join("Papeles");
+    fs::create_dir_all(docs.join("Acme")).unwrap();
+    fs::write(docs.join("Acme/contrato.txt"), "la renta mensual").unwrap();
+    let host = host(&root, None);
+    {
+        let s = Store::create(&host.dir, Some(&host.key)).unwrap();
+        let c = iurefiles_engine::Config { sources: vec![docs.clone()], ..Default::default() };
+        c.save(&s).unwrap();
+    }
+    // La segunda vez, con el índice todavía cerrado, ya hay carpetas y se puede escribir.
+    let wait = host.locked.lock().unwrap();
+    let mut h = window(Arc::clone(&host));
+    until(&mut h, "Abriendo tu índice…", true);
+    until(&mut h, "Inicio", true);
+    type_in(&mut h, "ren");
+    until(&mut h, "Tu búsqueda seguirá dentro de los archivos.", true);
+    until(&mut h, "Quizá tu sistema te pida desbloquear su llavero.", true);
+    drop(wait);
+    // Al abrir, la búsqueda sigue, con el cursor donde estaba.
+    until(&mut h, "Al día", true);
+    type_in(&mut h, "ta");
+    until(&mut h, "la renta mensual", true);
+    assert!(h.query_all_by_label_contains("contrato.txt").next().is_some());
+    // Quedó anotado cómo se ve, y nada más.
+    let look = fs::read_to_string(host.dir.join("apariencia.json")).unwrap();
+    assert!(look.contains("\"lang\":\"es\"") && !look.contains("Papeles"), "{look}");
 }
 
 #[test]
