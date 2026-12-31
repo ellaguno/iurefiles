@@ -22,6 +22,7 @@ mod sheets;
 mod slides;
 mod thumb;
 pub mod view;
+mod web;
 mod word;
 pub mod worker;
 
@@ -34,6 +35,7 @@ use serde::{Deserialize, Serialize};
 
 pub use iureocr::{Ocr, OcrRead};
 pub use picture::{MAX_PX, Picture, PictureRequest, can_picture, can_thumb};
+pub use web::{MAX_PAGES as MAX_WEB_PAGES, is_web};
 
 /// Texto máximo por archivo, en bytes; lo que sigue no se busca.
 pub const MAX_TEXT: usize = 4 * 1024 * 1024;
@@ -212,14 +214,16 @@ impl Extractor {
 }
 
 fn read_all(path: &Path) -> io::Result<Vec<u8>> {
+    read_head(path, MAX_FILE)
+}
+
+fn read_head(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     let mut v = Vec::new();
-    File::open(path)?.take(MAX_FILE).read_to_end(&mut v)?;
+    File::open(path)?.take(max).read_to_end(&mut v)?;
     Ok(v)
 }
 
 /// De un archivo de texto basta el principio: un registro de 200 MB no se busca entero.
 fn read_text(path: &Path) -> io::Result<Vec<u8>> {
-    let mut v = Vec::new();
-    File::open(path)?.take(MAX_TEXT as u64 * 2).read_to_end(&mut v)?;
-    Ok(v)
+    read_head(path, MAX_TEXT as u64 * 2)
 }

@@ -9,6 +9,7 @@ Nada se extrae al disco.
 | Archivo | Qué se muestra |
 |---|---|
 | PDF, Word, Excel, CSV, PowerPoint, Markdown, código, texto | Su contenido (desde la 0.2.0) |
+| **HTML** | La página dibujada, y su código (ver abajo) |
 | JPG, PNG, GIF, WebP, TIFF, BMP, AVIF, HEIC | La imagen |
 | **SVG, SVGZ** | La imagen, no el texto. Sin abrir archivos ni direcciones que mencione |
 | **ICO, ICNS, TGA, QOI, HDR, PNM** | La imagen |
@@ -73,34 +74,32 @@ un tipo deja solo ese. Usa la misma búsqueda: `despues:2026 tipo:video` tambié
 
 ## Páginas HTML
 
-Hoy se ve su texto. Para verlas como página no hace falta un navegador, basta con un motor que las dibuje:
+Se ven dibujadas, con su código a un clic, sin depender del navegador del equipo. Las dibuja
+[Blitz](https://github.com/DioxusLabs/blitz) 0.3.0-beta.8 (MIT o Apache-2.0), que entiende HTML y CSS y no
+ejecuta JavaScript. El CSS lo resuelve Stylo, el de Firefox (MPL-2.0).
 
-| | Blitz 0.3.0-beta.8 | Servo 0.9 |
-|---|---|---|
-| Qué es | HTML y CSS a imagen, sin JavaScript | Un motor de navegador completo |
-| Licencia | MIT o Apache-2.0 | MPL-2.0 |
-| Madurez | Beta; sus autores lo llaman experimental | Versión cada mes |
-| Rust que pide | 1.96 (aquí se usa 1.95) | 1.88 |
-| Cómo iría | Dentro de IureFiles, en el proceso aislado | Complemento opcional, que habría que bajar |
+- **Qué abre la página:** lo que lleva dentro (`data:`) y los archivos de su carpeta y subcarpetas, hasta 64 MB en
+  total. Así se ve bien lo que un navegador deja con «Guardar página completa». Nada de otras carpetas, ni por
+  enlaces, ni archivos que solo estén en la nube, ni la red.
+- **Cómo se ve:** en una ventana imaginaria de 800 puntos, que se ensancha hasta 1600 si algo no cabe. Se dibuja por
+  pedazos, conforme se recorre, hasta 40. De lo muy largo se ve el principio.
+- **Cuándo queda el código:** si la página se arma con JavaScript y sin él no muestra nada, si anida más de 400
+  niveles o si se pasa de los 20 segundos.
+- **Si se llegó buscando,** se empieza por el código, donde se resalta lo buscado.
+- **Letras:** las del equipo; en Linux se usa fontconfig si está. Si no hay, las incluidas.
 
-Se probó Blitz con un programa aparte, dibujando por procesador una hoja de 1000 × 1300:
+Medido en Linux: la primera pantalla tarda de 0.05 a 0.3 s en páginas comunes y 1.5 s en una tabla de 40 000
+renglones; las siguientes, menos de 0.1 s. El programa pasa de 75 a 102 MB, y su descarga (tar.gz) de 27 a 36 MB.
 
-- El programa suelto pesa 19 MB. Dentro de IureFiles sería menos, porque comparten piezas; falta medirlo.
-- De 12 páginas que ya estaban en el equipo de pruebas, todas salieron en menos de un segundo, con 22 a 154 MB.
-- No ejecutó los scripts ni abrió conexiones: la imagen remota de la prueba no se pidió.
-- Fallas vistas: no dibujó las rayas entre los renglones de una tabla, y las páginas que se arman con JavaScript
-  salen vacías o a medias.
-- Una tabla de 40 000 renglones tardó 2.9 s y usó 677 MB. Un archivo malicioso, con 60 000 `<div>` anidados, no
-  terminó en 40 s; el límite de 20 s del proceso aislado lo cortaría y quedaría el texto.
+Fallas conocidas: Blitz es una versión beta. No dibuja las rayas entre los renglones de algunas tablas, y las páginas
+que dependen de JavaScript pueden salir a medias. Para eso está «Abrir».
 
-Recomendación: Blitz, con el texto como respaldo y un botón para abrir la página en el navegador. Servo solo si
-después hacen falta páginas con JavaScript. No se midió ni se probó.
+Si hicieran falta páginas con JavaScript, el camino sería Servo como complemento opcional. No se probó.
 
 ## Lo que falta, por orden de utilidad
 
 | Qué | Con qué | Esfuerzo |
 |---|---|---|
-| Páginas HTML dibujadas | `blitz` (ver arriba); subir a Rust 1.96 | Medio |
 | Oír los MIDI | `rustysynth` y un banco de sonidos (de 6 a 30 MB, con licencia por elegir) | Medio |
 | Buscar dentro de los comprimidos por nombre | La lista ya se lee; hay que guardarla en el índice | Medio |
 | Contenido de AppImage, Snap y SquashFS | Un lector en Rust (`backhand`) | Bajo |

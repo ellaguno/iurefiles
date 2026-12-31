@@ -1,11 +1,13 @@
 //! Panel de la derecha: la página o imagen, los datos del archivo y su texto con lo buscado resaltado.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use egui::{Context, RichText, TextureHandle, Ui, vec2};
 use iurefficient_ui::{Icon, icons, pick, segmented, theme};
 use iurefiles_engine::{Ask, Image, Row, Want, can_preview, can_read_now, can_view_now, is_indexed};
 use iurefiles_extract::view::{View, ViewKind};
+use iurefiles_extract::{MAX_WEB_PAGES, is_web};
 use iurefiles_media::can_play;
 use iurefiles_model::{Kind, Status};
 use iurefiles_store::Marks;
@@ -22,6 +24,8 @@ use crate::{details, kinds, text};
 /// Al recorrer la lista con las flechas no se pide la vista de cada archivo.
 const SETTLE: Duration = Duration::from_millis(120);
 const BLOCK: usize = 2000;
+/// Pedazos de una página web que se conservan a cada lado de lo que se ve.
+const NEAR: usize = 3;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Tab {
@@ -53,12 +57,18 @@ pub struct Preview {
     /// Archivo a la vista y su fecha.
     file: Option<(u64, i64)>,
     since: Option<Instant>,
+    /// Es una página web.
+    web: bool,
     page: usize,
     pages: usize,
     /// Página y tamaño pedidos.
     asked: Option<(usize, u32)>,
     shown: Option<(usize, TextureHandle)>,
     error: bool,
+    /// Los pedazos dibujados de una página web y el ancho con que se pidieron.
+    tiles: HashMap<usize, (u32, TextureHandle)>,
+    /// No se dejó dibujar: queda su código.
+    no_web: bool,
     tab: Tab,
     asked_body: Option<String>,
     body: Option<Body>,
@@ -86,7 +96,14 @@ impl Preview {
         if self.file.is_none_or(|f| f.0 != id) || self.asked != Some((page, px)) {
             return;
         }
+        let web = self.web;
         match image {
+            Ok(Some(i)) if web => {
+                self.pages = i.pages;
+                self.tiles.insert(page, (px, texture(ctx, "web", &i)));
+                self.asked = None;
+            }
+            Err(_) if web => (self.no_web, self.asked) = (true, None),
             Ok(Some(i)) => {
                 self.pages = i.pages;
                 self.shown = Some((page, texture(ctx, "vista", &i)));
@@ -154,6 +171,7 @@ impl Preview {
             *self = Self {
                 file: Some(file),
                 since: Some(Instant::now()),
+                web: is_web(&row.rec.ext),
                 tab: self.tab,
                 label: self.label,
                 ..Self::default()
@@ -185,7 +203,18 @@ impl Preview {
             self.media_ui(ui, row, core, settled, volume);
             return cmd;
         }
+        if self.draws_web(row) && !self.on_text(row, query) {
+            self.web_ui(ui, row, core, settled);
+            return cmd;
+        }
         if self.by_content(row) {
+            if self.no_web {
+                let why = pick(
+                    "It cannot be drawn here: it may need JavaScript or be too complex. This is its code.",
+                    "No se puede dibujar aquí: quizá necesita JavaScript o es demasiado compleja. Este es su código.",
+                );
+                ui.label(RichText::new(why).color(theme::colors(ui).text_muted).italics());
+            }
             self.doc_ui(ui, row, query, core, settled);
             return cmd;
         }
@@ -203,6 +232,11 @@ impl Preview {
         can_view_now(&row.rec) && !(self.error && row.rec.status == Status::Leido)
     }
 
+    /// ¿Se dibuja como en un navegador?
+    fn draws_web(&self, row: &Row) -> bool {
+        self.web && !self.no_web && self.by_content(row)
+    }
+
     /// Cómo se llama la primera pestaña, si este archivo tiene dos.
     fn tabs(&self, row: &Row) -> Option<&'static str> {
         if row.dir || can_play(&row.rec.ext) {
@@ -210,6 +244,9 @@ impl Preview {
         }
         if !self.by_content(row) {
             return (can_preview(&row.rec) && has_text(row)).then(|| pick("Page", "Página"));
+        }
+        if self.draws_web(row) {
+            return Some(pick("Page", "Página"));
         }
         let d = self.doc.as_ref()?;
         let text = has_text(row) || !d.view.text.is_empty();
@@ -276,7 +313,8 @@ impl Preview {
             }
             if let Some(first) = self.tabs(row) {
                 let mut i = usize::from(self.on_text(row, query));
-                if segmented(ui, &mut i, &[(0, first), (1, pick("Text", "Texto"))]).changed() {
+                let second = if self.web { pick("Code", "Código") } else { pick("Text", "Texto") };
+                if segmented(ui, &mut i, &[(0, first), (1, second)]).changed() {
                     (self.tab, self.chose) = (if i == 1 { Tab::Text } else { Tab::Page }, true);
                 }
             }
@@ -441,9 +479,7 @@ impl Preview {
                 }
             });
         }
-        let width = ui.available_width();
-        // Por escalones, para no volver a dibujar la página con cada movimiento del divisor.
-        let px = (((width * ui.ctx().pixels_per_point() / 256.0).ceil() as u32) * 256).clamp(512, 2048);
+        let px = drawn_px(ui, ui.available_width());
         let want = (self.page, px);
         if settled && self.asked != Some(want) {
             self.asked = Some(want);
@@ -478,6 +514,61 @@ impl Preview {
                     ui.add(egui::Spinner::new());
                 });
             }
+        }
+    }
+
+    /// Una página web, de corrido. Se dibuja por pedazos, solo los que se ven y el que sigue.
+    fn web_ui(&mut self, ui: &mut Ui, row: &Row, core: &Core, settled: bool) {
+        let c = theme::colors(ui);
+        let mut want = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt((row.rec.id, "web")).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // Deja aire junto a la barra de desplazamiento.
+            let width = (ui.available_width() - 8.0).max(80.0);
+            let px = drawn_px(ui, width);
+            let top = ui.cursor().min;
+            let mut seen: Option<(usize, usize)> = None;
+            for i in 0..self.pages.max(1) {
+                let tile = self.tiles.get(&i);
+                let h = tile.map_or(width, |(_, t)| width * t.size_vec2().y / t.size_vec2().x.max(1.0));
+                let (r, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
+                let visible = ui.is_rect_visible(r);
+                if visible {
+                    seen = Some((seen.map_or(i, |s| s.0), i));
+                }
+                let next = seen.is_some_and(|s| s.1 + 1 == i);
+                if (visible || next) && want.is_none() && tile.is_none_or(|t| t.0 != px) {
+                    want = Some((i, px));
+                }
+                if let Some((_, t)) = tile {
+                    egui::Image::new(egui::load::SizedTexture::new(t.id(), r.size())).paint_at(ui, r);
+                } else if visible {
+                    ui.painter().rect_filled(r, 0.0, egui::Color32::WHITE);
+                    let at = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 60.0), vec2(20.0, 20.0));
+                    egui::Spinner::new().color(egui::Color32::GRAY).paint_at(ui, at);
+                }
+            }
+            // Una página blanca sobre un panel blanco no se distingue.
+            let all = egui::Rect::from_min_max(top, egui::pos2(top.x + width, ui.cursor().min.y));
+            ui.painter().rect_stroke(all, 0.0, egui::Stroke::new(1.0, c.separator), egui::StrokeKind::Inside);
+            if let Some((first, last)) = seen {
+                self.tiles.retain(|i, _| *i + NEAR >= first && *i <= last + NEAR);
+            }
+            if self.pages > 0 {
+                ui.add_space(8.0);
+                if self.pages >= MAX_WEB_PAGES {
+                    ui.label(RichText::new(only_first()).color(c.text_muted).italics());
+                }
+                let how = pick(
+                    "Drawn here without JavaScript or network. It may look different in a browser.",
+                    "Dibujada aquí, sin JavaScript ni red. En un navegador puede verse distinta.",
+                );
+                ui.label(RichText::new(how).font(theme::small_font(ui.ctx())).color(c.text_muted));
+            }
+        });
+        if let Some((page, px)) = want.filter(|_| settled && self.asked.is_none()) {
+            self.asked = Some((page, px));
+            core.previews.ask(&row.path, &row.rec, Want::Page { page, px });
         }
     }
 
@@ -560,6 +651,11 @@ impl Preview {
             self.jump = false;
         }
     }
+}
+
+/// Pixeles para llenar este ancho. Por escalones, para no volver a dibujar con cada movimiento del divisor.
+fn drawn_px(ui: &Ui, width: f32) -> u32 {
+    (((width * ui.ctx().pixels_per_point() / 256.0).ceil() as u32) * 256).clamp(512, 2048)
 }
 
 /// Dibujar la escena puede tardar: solo si se pide. Devuelve si se pidió.

@@ -5,7 +5,7 @@ members = ["crates/*", "apps/*"]
 [workspace.package]
 version = "0.3.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.96"
 license = "Apache-2.0"
 repository = "https://github.com/ellaguno/iurefiles"
 publish = false
@@ -82,6 +82,18 @@ winapi-util = "0.1"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
 quick-xml = "0.43"
+# Dibujar páginas HTML: CSS de verdad (el de Firefox), sin JavaScript y sin red. Versión de prueba: fija.
+# Sin `system-fonts`, que obligaría a tener libfontconfig: con `fontconfig-dlopen` se usa solo si está.
+anyrender = { version = "0.16", default-features = false }
+anyrender_vello_cpu = { version = "0.20", default-features = false }
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["floats", "svg", "woff"] }
+blitz-html = { version = "=0.3.0-beta.8", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.8", default-features = false, features = ["svg"] }
+blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
+data-url = "0.3"
+kurbo = { version = "0.13", default-features = false }
+fontique = { version = "0.14", default-features = false, features = ["fontconfig-dlopen", "system"] }
+parley = { version = "0.14", default-features = false, features = ["system"] }
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 # Mismas versiones mayores que IureDesk (redb, no SQLite; tantivy sin zstd, que es C).
 redb = "4"

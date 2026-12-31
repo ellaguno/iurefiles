@@ -12,15 +12,25 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+anyrender = { workspace = true }
+anyrender_vello_cpu = { workspace = true }
+blitz-dom = { workspace = true }
+blitz-html = { workspace = true }
+blitz-paint = { workspace = true }
+blitz-traits = { workspace = true }
+fontique = { workspace = true }
+parley = { workspace = true }
 iurefiles-media = { workspace = true }
 iurefiles-model = { workspace = true }
 base64 = { workspace = true }
 bzip2 = { workspace = true }
 craft-heif = { workspace = true }
+data-url = { workspace = true }
 encoding_rs = { workspace = true }
 epaint_default_fonts = { workspace = true }
 flate2 = { workspace = true }
 image = { workspace = true }
+kurbo = { workspace = true }
 lzma-rust2 = { workspace = true }
 pdfcraft-render = { workspace = true }
 pulldown-cmark = { workspace = true }

@@ -13,7 +13,7 @@ use image::{DynamicImage, ImageDecoder, ImageReader, Limits, Rgb, RgbImage};
 use pdfcraft_render::{PageRenderer, RenderConfig, RenderRequest};
 use serde::{Deserialize, Serialize};
 
-use crate::{ExtractError, card, graphic, slides, thumb};
+use crate::{ExtractError, card, graphic, slides, thumb, web};
 
 /// Lado más grande que se puede pedir.
 pub const MAX_PX: u32 = 4096;
@@ -22,7 +22,7 @@ const MAX_ALLOC: u64 = 512 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PictureRequest {
-    /// Desde 0; solo cuenta en los PDF.
+    /// Desde 0; solo cuenta en lo que tiene páginas.
     pub page: usize,
     /// Lado mayor, en pixeles.
     pub px: u32,
@@ -116,6 +116,11 @@ pub(crate) fn picture(path: &Path, ext: &str, r: PictureRequest) -> Res<Picture>
         "tga" => (image::load_from_memory_with_format(&crate::read_all(path)?, image::ImageFormat::Tga)?, 1),
         e if card::has_image(e) => (card::image(path, e, px).map_err(why)?, 1),
         "heic" | "heif" => (heif(&crate::read_all(path)?, px)?, 1),
+        // La miniatura de una página que no se deja dibujar es su texto.
+        e if web::is_web(e) => match web::draw(path, r.page, px) {
+            Err(_) if r.jpeg => (thumb::draw(path, e, px).map_err(why)?, 1),
+            r => r.map_err(why)?,
+        },
         e if slides::is_slides(e) => slides::draw(path, r.page, px).map_err(why)?,
         e if iurefiles_media::is_video(e) => (video(path, px)?, 1),
         e if can_thumb(e) && !can_picture(e) => (thumb::draw(path, e, px).map_err(why)?, 1),
