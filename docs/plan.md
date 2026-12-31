@@ -306,6 +306,8 @@ ajustes, quedan `<base>.srt`, `.vtt`, `.txt` o `.json`, `<base>_resumen.md` y `<
 - Buscar algo que se dijo encuentra la grabación, con la frase y su minuto.
 - Los participantes son un motivo para sugerir cliente o proyecto (§6).
 
+Construida, menos ese último punto; está en [fase-3.md](fase-3.md).
+
 ### 7.3 Anexos del correo de IureDesk
 
 Los anexos **no son archivos**: viven dentro de cada mensaje, en el almacén cifrado de IureDesk. Una copia suelta

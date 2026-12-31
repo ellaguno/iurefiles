@@ -11,7 +11,7 @@ the trash, **only when you ask and with undo**. Everything happens on your compu
 > **Early version.** Linux first. Windows and macOS builds exist, but only for testing.
 
 The window is in English and Spanish. The full plan ([docs/plan.md](docs/plan.md)) and the measurements
-([phase 2](docs/fase-2.md), [phase 1](docs/fase-1.md), [phase 0](docs/fase-0.md)) are in Spanish.
+([phase 3](docs/fase-3.md), [phase 2](docs/fase-2.md), [phase 1](docs/fase-1.md), [phase 0](docs/fase-0.md)) are in Spanish.
 
 ## Install on Linux
 
@@ -51,6 +51,11 @@ If there is already something with that name, it asks. What gets replaced goes t
 They are kept encrypted next to the index, never inside your files, and **follow the file** when it is renamed or
 moved, even outside IureFiles. When it is not certain which file it is, IureFiles asks instead of guessing. They can
 be exported to JSON (a full backup, which can be imported) or CSV; the exported file is not encrypted.
+
+## Meetings
+
+With IureTranscribe installed, your meetings show up in the sidebar: each recording with its minutes, summary and
+transcript. Search what was said, and click a line to play it from there.
 
 ## Search
 

@@ -8,6 +8,7 @@ mod config;
 mod finder;
 mod indexer;
 mod map;
+pub mod meetings;
 pub mod organize;
 mod outside;
 pub mod passes;

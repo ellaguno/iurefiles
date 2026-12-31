@@ -167,7 +167,7 @@ impl Main {
 
     /// Filtra por una etiqueta, o deja de hacerlo si ya era esa.
     pub(crate) fn toggle_label(&mut self, id: u64, status: &iurefiles_engine::Status) {
-        self.leave_repeated();
+        self.leave_lists();
         self.show_results();
         if self.label == Some(id) {
             self.label = None;

@@ -116,7 +116,7 @@ impl Main {
             let mut go: Option<Option<PathBuf>> = None;
 
             if self.section(ui, "carpetas", pick("Folders", "Carpetas")) {
-                let all = self.under.is_none() && self.repeated.is_none();
+                let all = self.under.is_none() && self.repeated.is_none() && !self.meet.on;
                 let files = s.ready.then_some(s.files);
                 if row(ui, &|p, r, i, a| icons::paint(p, r, Icon::Inbox, i, a), pick("All", "Todas"), files, all)
                     .clicked()
@@ -152,6 +152,7 @@ impl Main {
                 }
             }
             self.label_sections(ui, s);
+            self.apps_section(ui);
             self.organize_section(ui);
             if self.section(ui, "lugares", pick("Places", "Lugares")) {
                 let mine = |p: &Path| s.sources.iter().any(|s| s.path == p);
@@ -213,7 +214,7 @@ impl Main {
                     if (n > 0 || on)
                         && side_row(ui, |p, r, i, a| kinds::paint(p, r, k, i, a), text::kind_label(k), n, on).clicked()
                     {
-                        self.leave_repeated();
+                        self.leave_lists();
                         self.kind = (!on).then_some(k);
                     }
                 }

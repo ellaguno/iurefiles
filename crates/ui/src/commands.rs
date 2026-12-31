@@ -24,6 +24,7 @@ pub enum Cmd {
     NewLabel,
     SaveSearch,
     Repeated,
+    Meetings,
     Lost,
     ExportLinks,
     ImportLinks,
@@ -46,7 +47,7 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 37] = [
+    pub const ALL: [Cmd; 38] = [
         Cmd::Open,
         Cmd::Reveal,
         Cmd::CopyPath,
@@ -65,6 +66,7 @@ impl Cmd {
         Cmd::NewLabel,
         Cmd::SaveSearch,
         Cmd::Repeated,
+        Cmd::Meetings,
         Cmd::Lost,
         Cmd::ExportLinks,
         Cmd::ImportLinks,
@@ -106,6 +108,7 @@ impl Cmd {
             Cmd::NewLabel => "label.new",
             Cmd::SaveSearch => "search.save",
             Cmd::Repeated => "organize.duplicates",
+            Cmd::Meetings => "apps.meetings",
             Cmd::Lost => "organize.lost",
             Cmd::ExportLinks => "organize.export",
             Cmd::ImportLinks => "organize.import",
@@ -148,6 +151,7 @@ impl Cmd {
             Cmd::NewLabel => pick("New tag…", "Nueva etiqueta…"),
             Cmd::SaveSearch => pick("Save this search…", "Guardar esta búsqueda…"),
             Cmd::Repeated => pick("Find duplicate files", "Buscar archivos repetidos"),
+            Cmd::Meetings => pick("See your meetings", "Ver tus reuniones"),
             Cmd::Lost => pick("Links whose file is missing", "Vínculos sin encontrar"),
             Cmd::ExportLinks => pick("Export tags and links…", "Exportar etiquetas y vínculos…"),
             Cmd::ImportLinks => pick("Import tags and links…", "Importar etiquetas y vínculos…"),
@@ -188,6 +192,7 @@ impl Cmd {
             Cmd::NewLabel => Icon::Plus,
             Cmd::SaveSearch => Icon::Star,
             Cmd::Repeated => Icon::Sheet,
+            Cmd::Meetings => Icon::Comment,
             Cmd::Lost => Icon::Warning,
             Cmd::ExportLinks => Icon::Export,
             Cmd::ImportLinks => Icon::Open,

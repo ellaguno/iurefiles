@@ -104,3 +104,15 @@ fn archivos_dañados() {
     p.set_playing(true);
     until(&mut p, "cortado", |s, _| s.ended);
 }
+
+#[test]
+fn sin_salida_de_sonido_el_tiempo_corre() {
+    let launch = Launch { program: env!("CARGO_BIN_EXE_iurefiles").into(), args: vec!["reproductor".into()] };
+    let mut p = Player::deaf(launch, &data("h264.mp4"), None, Arc::new(|| {}));
+    p.set_playing(true);
+    p.seek(1.0);
+    let (s, _) = until(&mut p, "avanza", |s, _| s.position > 1.05);
+    assert!(s.playing && s.position < 1.9, "{s:?}");
+    assert_eq!(s.no_audio.as_deref(), Some("no hay salida de sonido"));
+    until(&mut p, "termina", |s, _| s.ended);
+}

@@ -16,17 +16,25 @@ use iurefiles_engine::Wake;
 use iurefiles_engine::passes::ReadOptions;
 use iurefiles_extract::pool::WorkerCommand;
 use iurefiles_store::{Store, StoreKey};
-use iurefiles_ui::{Blocked, Core, FilesApp, Host, Trash};
+use iurefiles_ui::{Blocked, Core, FilesApp, Homes, Host, Trash};
 
 const WORKER: &str = r#"while read -r l; do
     p=$(echo "$l" | sed 's/.*"path":"\([^"]*\)".*/\1/')
     case "$l" in
     *'.xlsx"'*'"view":true'*|*'"view":true'*'.xlsx"'*) echo "{\"Ok\":$(cat "$p")}"; continue ;;
+    *'_minuta.md"'*'"view":true'*|*'"view":true'*'_minuta.md"'*)
+        echo "{\"Ok\":{\"kind\":\"Markdown\",\"text\":\"\",\"blocks\":[{\"kind\":\"Parrafo\",\"text\":\"$(cat "$p")\"}]}}"; continue ;;
     *'"view":true'*)
         echo "{\"Ok\":{\"text\":\"$(cat "$p")\",\"encoding\":\"UTF-8\"}}"; continue ;;
     esac
-    echo "{\"status\":\"leido\",\"text\":\"$(cat "$p")\",\"truncated\":false,\"error\":null}"
+    echo "{\"status\":\"leido\",\"text\":\"$(tr '\n' ' ' <"$p")\",\"truncated\":false,\"error\":null}"
 done"#;
+
+/// Un IureTranscribe de mentira, junto al índice.
+fn homes(index: &Path) -> Homes {
+    let at = |n: &str| index.with_file_name(n);
+    Homes::new(&at("cfg"), &at("datos"), &at("Música"))
+}
 
 struct TestHost {
     dir: PathBuf,
@@ -53,7 +61,7 @@ impl Host for TestHost {
         let trash = Trash::at(self.dir.with_file_name("papelera"));
         #[cfg(not(target_os = "linux"))]
         let trash = Trash::system();
-        Core::start(store, &self.dir, ReadOptions::new(worker), media, trash, wake)
+        Core::start(store, &self.dir, ReadOptions::new(worker), media, trash, Some(homes(&self.dir)), wake)
             .map_err(|e| Blocked::Other(e.to_string()))
     }
 
@@ -715,4 +723,90 @@ fn mapa_y_palabras_de_tipo() {
     until(&mut h, "2 archivos · 8 B", true);
     until(&mut h, "Ver en su carpeta", false);
     assert!(!docs.join("v/a.mp4").exists());
+}
+
+#[test]
+fn reuniones() {
+    let d = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(d.path()).unwrap();
+    let docs = root.join("Papeles");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("nota.txt"), "nada que ver").unwrap();
+    let host = host(&root, None);
+    {
+        let s = Store::create(&host.dir, Some(&host.key)).unwrap();
+        let c = iurefiles_engine::Config { sources: vec![docs], ..Default::default() };
+        c.save(&s).unwrap();
+    }
+    let homes = homes(&host.dir);
+    for d in [&homes.config, &homes.data, &homes.recordings] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let file = |n: &str, t: &str| {
+        let p = homes.recordings.join(n);
+        fs::write(&p, t).unwrap();
+        p
+    };
+    let wav = file("Junta 7.wav", "x");
+    file("Junta 7_minuta.md", "Entregar el dictamen");
+    file(
+        "Junta 7.srt",
+        "1\n00:00:01,000 --> 00:00:03,000\nAna: hola\n\n2\n00:01:05,000 --> 00:01:09,000\nAna: el presupuesto queda en cinco mil\n\n",
+    );
+    let old = std::time::SystemTime::now() - Duration::from_secs(86_400);
+    fs::File::options().write(true).open(file("Otra.wav", "x")).unwrap().set_modified(old).unwrap();
+    let jobs = format!(
+        r#"[{{"path":{:?},"durationSecs":125,"meta":{{"title":"Arranque con Acme","participants":"Ana\nLuis"}}}}]"#,
+        wav.to_str().unwrap()
+    );
+    fs::write(homes.data.join("jobs.json"), jobs).unwrap();
+
+    let mut h = window(Arc::clone(&host));
+    until(&mut h, "Reuniones (2)", true);
+    h.get_by_label("Reuniones (2)").click();
+    until(&mut h, "2 reuniones", true);
+    // Se busca en lo que se dijo; queda elegida, con la frase a la vista.
+    type_in(&mut h, "presup");
+    until(&mut h, "1 reunión", true);
+    until(&mut h, "1:05 Ana: el presupuesto queda en cinco mil", true);
+    until(&mut h, "Ana, Luis", true);
+    h.get_by_label("Minuta").click();
+    until(&mut h, "Entregar el dictamen", true);
+    h.get_by_label("Transcripción").click();
+    until(&mut h, "0:01 Ana: hola", true);
+    h.get_by_label("0:01 Ana: hola").click();
+    until(&mut h, "0:01 / –:––", true);
+
+    // Los nombres de sus archivos van juntos.
+    h.key_press(Key::F2);
+    until(&mut h, "Cámbiale el nombre en IureTranscribe", true);
+    #[cfg(target_os = "linux")]
+    {
+        // A la papelera se va completa, y vuelve completa.
+        let files = || fs::read_dir(&homes.recordings).unwrap().count();
+        h.key_press(Key::Escape);
+        until(&mut h, "2 reuniones", true);
+        h.key_press(Key::ArrowDown);
+        until(&mut h, "Resultados, 2 elementos, 1 seleccionados", true);
+        h.key_press(Key::Delete);
+        until(&mut h, "Deshacer", true);
+        assert_eq!(files(), 1);
+        until(&mut h, "Reuniones (1)", true);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+        until(&mut h, "Reuniones (2)", true);
+        assert_eq!(files(), 4);
+    }
+    h.get_by_label("Incluir en todas las búsquedas").click();
+    until(&mut h, "Incluir en todas las búsquedas", false);
+    until(&mut h, "Al día", true);
+    h.get_by_label("Todas (5)").click();
+    h.step();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::F);
+    h.step();
+    type_in(&mut h, "presupuesto");
+    until(&mut h, "1 resultado", true);
+    // Desde una búsqueda cualquiera, la transcripción lleva a su grabación.
+    until(&mut h, "Con su grabación", true);
+    h.get_by_label("Con su grabación").click();
+    until(&mut h, "1:05 Ana: el presupuesto queda en cinco mil", true);
 }

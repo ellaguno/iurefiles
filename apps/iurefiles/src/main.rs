@@ -54,7 +54,7 @@ impl Host for Computer {
         let program = std::env::current_exe().map_err(other)?;
         let read = ReadOptions::new(WorkerCommand { program: program.clone(), args: vec!["lector".into()] });
         let media = Launch { program, args: vec!["reproductor".into()] };
-        Core::start(store, &self.dir, read, media, Trash::system(), wake).map_err(other)
+        Core::start(store, &self.dir, read, media, Trash::system(), iurefiles_ui::transcribe(), wake).map_err(other)
     }
 
     fn wipe(&self) -> Result<(), String> {

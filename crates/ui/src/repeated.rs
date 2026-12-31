@@ -62,8 +62,11 @@ impl Main {
         self.repeated = Some(Copies { work: Some(work), groups: Vec::new(), error: None, changed: true });
     }
 
-    pub(crate) fn leave_repeated(&mut self) {
-        self.repeated = None;
+    /// Deja los repetidos o las reuniones, si era lo que se veía.
+    pub(crate) fn leave_lists(&mut self) -> bool {
+        let was = self.repeated.is_some() || self.meet.on;
+        (self.repeated, self.meet.on) = (None, false);
+        was
     }
 
     pub(crate) fn receive_repeated(&mut self) {

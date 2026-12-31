@@ -16,6 +16,7 @@ use iurefficient_ui::{
     Banner, Density, EmptyState, Icon, Lang, SearchField, Severity, ThemeMode, Toasts, icons, lang, pick,
     primary_button, system, theme,
 };
+use iurefiles_engine::meetings::{Homes, Meeting, Meetings};
 use iurefiles_engine::organize::Order;
 use iurefiles_engine::passes::ReadOptions;
 use iurefiles_engine::{
@@ -34,6 +35,7 @@ use crate::clip::Clip;
 use crate::commands::{self, Cmd};
 use crate::early::Early;
 use crate::map::MapView;
+use crate::meet::{self, Meet};
 use crate::organize::{Shelf, paint_dots};
 use crate::pane::{self, Rgb};
 use crate::preview::Preview;
@@ -67,6 +69,7 @@ pub struct Core {
     pub ops: Ops,
     pub org: Organizer,
     /// Contesta a los asistentes mientras tengan permiso.
+    pub meetings: Meetings,
     bridge: Option<Bridge>,
     pub bridge_error: Option<String>,
     own: PathBuf,
@@ -79,6 +82,7 @@ impl Core {
         read: ReadOptions,
         media: Launch,
         trash: Trash,
+        transcribe: Option<Homes>,
         wake: Wake,
     ) -> std::io::Result<Self> {
         let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
@@ -88,6 +92,7 @@ impl Core {
         let op = Options { read, own: own.to_path_buf(), watch: true };
         let mut me = Self {
             org: Organizer::start(Arc::clone(&store), Arc::clone(&wake))?,
+            meetings: Meetings::start(transcribe, Arc::clone(&store), Arc::clone(&wake))?,
             bridge: None,
             bridge_error: None,
             own: own.to_path_buf(),
@@ -98,6 +103,8 @@ impl Core {
             media,
             ops,
         };
+        // Para saber desde el principio si hay reuniones.
+        me.meetings.list("", true);
         bridge::clean(own);
         me.sync_bridge();
         Ok(me)
@@ -464,6 +471,8 @@ struct Found {
     took: Duration,
     /// El grupo de cada renglón, si son archivos repetidos.
     groups: Vec<usize>,
+    /// La reunión de cada renglón, si son reuniones.
+    talks: Vec<Meeting>,
 }
 
 pub(crate) enum Confirm {
@@ -499,6 +508,7 @@ pub(crate) struct Main {
     pub shelf: Shelf,
     /// Con los archivos repetidos a la vista.
     pub repeated: Option<Copies>,
+    pub meet: Meet,
     /// La carpeta actual. Sin nada que buscar, se enseña lo que tiene en el disco.
     pub under: Option<PathBuf>,
     pub back: Vec<Option<PathBuf>>,
@@ -527,10 +537,11 @@ pub(crate) struct Main {
     columns: Vec<Column>,
     /// Las de una carpeta: el tipo en lugar de la ruta.
     look_columns: Vec<Column>,
+    meet_columns: Vec<Column>,
     snippets: HashMap<u64, Option<(String, Marks)>>,
     thumbs: Thumbs,
     apps: Apps,
-    preview: Preview,
+    pub preview: Preview,
     palette: CommandPalette,
     pub toasts: Toasts,
     picking: Option<(Picking, Receiver<Option<PathBuf>>)>,
@@ -592,6 +603,7 @@ impl Main {
             label: None,
             shelf: Shelf::default(),
             repeated: None,
+            meet: Meet::default(),
             under: None,
             back: Vec::new(),
             fwd: Vec::new(),
@@ -612,6 +624,7 @@ impl Main {
             list: ListState::default(),
             columns: columns(false),
             look_columns: columns(true),
+            meet_columns: meet::columns(),
             snippets: HashMap::new(),
             thumbs: Thumbs::default(),
             apps: Apps::default(),
@@ -635,6 +648,7 @@ impl Main {
         self.receive_work();
         self.receive_org();
         self.receive_repeated();
+        self.receive_meetings();
         self.shelf.refresh(self.core.store.org());
         let modal = self.confirm.is_some() || self.dialog.is_some() || self.palette.is_open();
         if !modal {
@@ -684,6 +698,8 @@ impl Main {
                         let indexed = self.under.as_ref().is_some_and(|u| self.is_indexed(u, &status));
                         if self.repeated.is_some() {
                             self.repeated_bar(ui);
+                        } else if self.meet.on {
+                            self.meetings_bar(ui, &status);
                         } else {
                             self.path_bar(ui, indexed);
                         }
@@ -708,6 +724,7 @@ impl Main {
             self.prefs.apply(&ctx, Some(&self.saved));
             if self.prefs.lang != self.saved.lang {
                 (self.columns, self.look_columns) = (columns(false), columns(true));
+                self.meet_columns = meet::columns();
             }
             if self.prefs.native_frame != self.saved.native_frame {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(self.prefs.native_frame));
@@ -748,7 +765,16 @@ impl Main {
             let latest = |s: &Search| self.asked.as_ref().is_some_and(|(a, _, _)| a == s);
             match a {
                 Answer::Found { search, total, wide, rows, took } if latest(&search) => {
-                    self.found(Found { search, look: None, total, wide, rows, took, groups: Vec::new() });
+                    self.found(Found {
+                        search,
+                        look: None,
+                        total,
+                        wide,
+                        rows,
+                        took,
+                        groups: Vec::new(),
+                        talks: Vec::new(),
+                    });
                 }
                 Answer::Failed { search, error } if latest(&search) => self.error = Some(error),
                 Answer::Snippet { text, id, found } if self.shown_text() == Some(text.as_str()) => {
@@ -807,7 +833,23 @@ impl Main {
         let search = Search { sort: l.look.sort, ..Search::default() };
         let total = l.rows.len();
         let (look, took) = (Some(l.look), Duration::ZERO);
-        self.found(Found { search, look, total, wide: total, rows: l.rows, took, groups: Vec::new() });
+        self.found(Found {
+            search,
+            look,
+            total,
+            wide: total,
+            rows: l.rows,
+            took,
+            groups: Vec::new(),
+            talks: Vec::new(),
+        });
+    }
+
+    pub(crate) fn found_meetings(&mut self, text: String, talks: Vec<Meeting>) {
+        let search = Search { text, limit: 0, ..Search::default() };
+        let rows: Vec<Row> = talks.iter().map(|m| m.row.clone()).collect();
+        let (total, took) = (rows.len(), Duration::ZERO);
+        self.found(Found { search, look: None, total, wide: total, rows, took, groups: Vec::new(), talks });
     }
 
     fn found(&mut self, f: Found) {
@@ -866,7 +908,7 @@ impl Main {
     /// Va a una carpeta; `None` es todo el índice.
     pub fn go(&mut self, to: Option<PathBuf>) {
         self.page = Page::Search;
-        self.leave_repeated();
+        self.leave_lists();
         if to != self.under {
             let old = std::mem::replace(&mut self.under, to);
             self.back.push(old);
@@ -930,14 +972,18 @@ impl Main {
 
     /// Los repetidos son siempre una lista, aunque la vista elegida sea el mapa.
     pub(crate) fn on_map(&self) -> bool {
-        self.prefs.view == View::Map && self.repeated.is_none()
+        self.prefs.view == View::Map && self.repeated.is_none() && !self.meet.on
     }
 
     /// Pide la búsqueda si cambió lo que se quiere, o el índice.
     fn search(&mut self, status: &Status, ctx: &Context) {
+        if self.kind.is_none() && self.label.is_none() && self.search_meetings(ctx) {
+            (self.asked, self.looked, self.reading) = (None, None, None);
+            return;
+        }
         // Buscar o filtrar algo es dejar de ver los repetidos.
         if !self.text.trim().is_empty() || self.kind.is_some() || self.label.is_some() {
-            self.leave_repeated();
+            self.leave_lists();
         }
         if let Some(c) = &mut self.repeated {
             (self.asked, self.looked, self.reading) = (None, None, None);
@@ -945,7 +991,16 @@ impl Main {
                 let (rows, groups) = c.rows();
                 let search = Search { text: String::new(), limit: 0, ..Search::default() };
                 let total = rows.len();
-                self.found(Found { search, look: None, total, wide: total, rows, took: Duration::ZERO, groups });
+                self.found(Found {
+                    search,
+                    look: None,
+                    total,
+                    wide: total,
+                    rows,
+                    took: Duration::ZERO,
+                    groups,
+                    talks: Vec::new(),
+                });
             }
             return;
         }
@@ -1012,7 +1067,12 @@ impl Main {
         if self.on_map() { usize::from(self.map.picked.is_some()) } else { self.list.selection.len() }
     }
 
+    /// Lo elegido, para hacer algo con ello. De una reunión, todos sus archivos.
     pub fn chosen(&self) -> Vec<PathBuf> {
+        if let Some(f) = self.found.as_ref().filter(|f| !f.talks.is_empty()) {
+            let on = |m: &&Meeting| self.list.selection.is_selected(m.row.rec.id);
+            return f.talks.iter().filter(on).flat_map(|m| m.parts.all().cloned()).collect();
+        }
         self.chosen_paths().into_iter().map(PathBuf::from).collect()
     }
 
@@ -1142,6 +1202,7 @@ impl Main {
             (Cmd::NewLabel, _) => self.ask_new_label(),
             (Cmd::SaveSearch, _) => self.ask_save_search(),
             (Cmd::Repeated, _) => self.find_repeated(ctx),
+            (Cmd::Meetings, _) => self.show_meetings(),
             (Cmd::Lost, _) => {
                 if self.shelf.now.lost > 0 {
                     self.dialog = Some(Dialog::Lost);
@@ -1158,7 +1219,9 @@ impl Main {
                 }
             }
             (Cmd::Back, _) => {
-                if let Some(p) = self.back.pop() {
+                if !self.leave_lists()
+                    && let Some(p) = self.back.pop()
+                {
                     self.page = Page::Search;
                     self.fwd.push(std::mem::replace(&mut self.under, p));
                 }
@@ -1188,7 +1251,7 @@ impl Main {
             (Cmd::ViewList, _) => self.prefs.view = View::List,
             (Cmd::ViewGrid, _) => self.prefs.view = View::Grid,
             (Cmd::ViewMap, _) => {
-                self.leave_repeated();
+                self.leave_lists();
                 self.prefs.view = View::Map;
             }
             (Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset, _) => {
@@ -1308,6 +1371,11 @@ impl Main {
         let [down, up, enter] = [Key::ArrowDown, Key::ArrowUp, Key::Enter]
             .map(|k| mine && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k)));
         let hint = match &self.under {
+            _ if self.meet.on => pick(
+                "Search what was said, by whom, or in the minutes",
+                "Busca lo que se dijo, quién estuvo o en las minutas",
+            )
+            .to_string(),
             Some(u) => format!("{} {}", pick("Search in", "Buscar en"), self.place_label(u)),
             None => pick(
                 "Search by name or content: contract type:pdf after:2026-01",
@@ -1387,6 +1455,9 @@ impl Main {
         let shown = self.found.as_ref().filter(|_| map.is_none() && self.page == Page::Search).map(|f| {
             if !f.groups.is_empty() {
                 return small(text::files(f.total as u64));
+            }
+            if !f.talks.is_empty() {
+                return small(Self::meetings_count(f.total));
             }
             if f.look.is_some() {
                 let dirs = f.rows.iter().filter(|r| r.dir).count();
@@ -1474,7 +1545,9 @@ impl Main {
     fn results(&mut self, ui: &mut Ui, status: &Status) {
         let more =
             self.found.as_ref().filter(|f| f.search.text == self.text).map_or(0, |f| f.wide - f.total.min(f.wide));
-        self.filters(ui, if self.on_map() { 0 } else { more });
+        if !self.meet.on {
+            self.filters(ui, if self.on_map() { 0 } else { more });
+        }
         let error = if self.on_map() { &self.map.error } else { &self.error };
         if let Some(e) = error {
             egui::Frame::new().inner_margin(8.0).show(ui, |ui| Banner::new(Severity::Warning, e).show(ui));
@@ -1483,7 +1556,7 @@ impl Main {
             self.map_ui(ui);
             return;
         }
-        if self.repeated_empty(ui) {
+        if self.repeated_empty(ui) || self.meetings_empty(ui) {
             return;
         }
         let Some(found) = self.found.take() else { return };
@@ -1534,8 +1607,8 @@ impl Main {
             return;
         }
         self.wheel_zoom(ui);
-        // En miniaturas no se distinguirían los grupos.
-        let view = if found.groups.is_empty() { self.prefs.view } else { View::List };
+        // En miniaturas no se distinguirían los grupos ni las reuniones.
+        let view = if found.groups.is_empty() && found.talks.is_empty() { self.prefs.view } else { View::List };
         match view {
             View::List | View::Map => self.list_ui(ui, &found),
             View::Grid => {
@@ -1585,7 +1658,8 @@ impl Main {
         let d = theme::density(ui.ctx());
         let searching = !found.search.text.trim().is_empty();
         let line = d.row_height();
-        let row_h = if searching { line * 1.75 } else { line };
+        let talks = &found.talks;
+        let row_h = if searching || !talks.is_empty() { line * 1.75 } else { line };
         let side = LIST_ICONS.get(self.prefs.list_zoom).copied().unwrap_or(18.0);
         let big = side > 20.0;
         let row_h = if big { row_h.max(side + 8.0) } else { row_h };
@@ -1594,7 +1668,11 @@ impl Main {
         let sources = self.core.engine.config().sources;
         let ctx = ui.ctx().clone();
         let looking = found.look.is_some();
-        let columns = if looking { &mut self.look_columns } else { &mut self.columns };
+        let columns = match (looking, talks.is_empty()) {
+            (true, _) => &mut self.look_columns,
+            (_, true) => &mut self.columns,
+            _ => &mut self.meet_columns,
+        };
         if let Some(first) = columns.first_mut() {
             first.width = side + 12.0;
         }
@@ -1643,12 +1721,20 @@ impl Main {
                     } else if !kinds::app_icon(row.painter(), at, r, apps) {
                         kinds::paint_row(row.painter(), at, r, c.text_muted, c.accent);
                     }
-                    let name = r.name();
+                    let talk = talks.get(row.index);
+                    let name = talk.map_or(r.name(), |m| &m.title);
                     let cell = row.cell(COL_NAME);
                     let used = paint_dots(row.painter(), cell, &org, &r.path);
                     let cell = cell.with_max_x(cell.right() - used);
                     let id = r.rec.id;
-                    let snippet = if searching {
+                    let told = talk.map(|m| match &m.hit {
+                        Some((Some(at), s, marks)) => shift(&format!("{}  ", crate::talk::clock(*at)), s, marks),
+                        Some((None, s, marks)) => (s.clone(), marks.clone()),
+                        None => (meet::has(m), Marks::new()),
+                    });
+                    let snippet = if told.is_some() {
+                        told.as_ref()
+                    } else if searching {
                         let known = snippets.entry(id).or_insert_with(|| {
                             finder.ask(Ask::Snippet { text: found.search.text.clone(), id });
                             None
@@ -1681,6 +1767,7 @@ impl Main {
                         }
                     }
                     let folder = match (looking, r.dir) {
+                        _ if talk.is_some() => talk.map(|m| m.people.join(", ")).unwrap_or_default(),
                         (false, _) => short_folder(&r.path, &sources),
                         (true, true) => pick("Folder", "Carpeta").to_string(),
                         (true, false) => text::file_label(&r.rec),
@@ -1693,10 +1780,12 @@ impl Main {
                         f
                     };
                     row.text_in(f, Align::Min, &folder, font.clone(), c.text_muted);
-                    for (col, t) in [
-                        (COL_DATE, text::date(r.rec.mtime, now)),
-                        (COL_SIZE, if r.dir { String::new() } else { text::size(r.rec.size) }),
-                    ] {
+                    let length = match talk {
+                        Some(m) => m.secs.map(crate::media::clock).unwrap_or_default(),
+                        None if r.dir => String::new(),
+                        None => text::size(r.rec.size),
+                    };
+                    for (col, t) in [(COL_DATE, text::date(r.rec.mtime, now)), (COL_SIZE, length)] {
                         row.text_muted_tabular(col, &t);
                     }
                 },
@@ -1805,7 +1894,10 @@ impl Main {
             return;
         };
         let text = self.shown_text().unwrap_or_default().to_string();
-        let cmd = self.preview.show(ui, &row, &text, &self.core, &mut self.apps, &mut self.prefs.volume);
+        let talks = self.found.iter().flat_map(|f| &f.talks);
+        self.preview.meeting = talks.into_iter().find(|m| m.row.rec.id == row.rec.id).map(|m| m.title.clone());
+        let (apps, volume) = (&mut self.apps, &mut self.prefs.volume);
+        let cmd = self.preview.show(ui, &row, &text, &self.core, apps, volume);
         if let Some(c) = cmd {
             self.run(&ui.ctx().clone(), c);
         }
@@ -1895,6 +1987,12 @@ impl Main {
             self.confirm = None;
         }
     }
+}
+
+/// Un fragmento con algo delante, y sus marcas en su nuevo lugar.
+fn shift(lead: &str, s: &str, marks: &Marks) -> (String, Marks) {
+    let n = lead.len();
+    (format!("{lead}{s}"), marks.iter().map(|m| m.start + n..m.end + n).collect())
 }
 
 pub(crate) fn folder_name(p: &Path) -> String {

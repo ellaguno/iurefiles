@@ -2,6 +2,17 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
+## Sin publicar
+
+- **Reuniones de IureTranscribe.** Si está instalado, la barra lateral las muestra: un renglón por reunión, con
+  su título, participantes y duración, y no cinco archivos sueltos.
+- Al elegir una, la grabación con su **minuta, resumen y transcripción**. Un clic en una frase la toca desde ahí,
+  y mientras suena se va señalando lo que se dice.
+- Ahí se busca en lo que se dijo: cada reunión sale con la frase y su minuto.
+- Copiar, etiquetar o mandar a la papelera una reunión lo hace con todos sus archivos. Un botón agrega su
+  carpeta a tu índice, para que aparezcan también en cualquier otra búsqueda.
+- En un equipo sin salida de sonido, el audio avanza en silencio en lugar de saltar al final.
+
 ## 0.4.1
 
 Se usa desde que se abre, y el mapa de tamaños estrena aspecto.

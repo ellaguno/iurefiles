@@ -135,6 +135,10 @@ impl Main {
     }
 
     pub(crate) fn ask_rename(&mut self) {
+        if self.meet.on {
+            self.meeting_name_note();
+            return;
+        }
         let Some(r) = self.current() else { return };
         let of = Naming::Rename { path: PathBuf::from(&r.path), dir: r.dir };
         self.dialog = Some(Dialog::Name { of, text: r.name().to_string(), fresh: true });
@@ -166,6 +170,7 @@ impl Main {
         if let Some(c) = &mut self.repeated {
             c.forget(&r.gone, &r.moved);
         }
+        self.meet.again();
         let here = |p: &&PathBuf| p.parent() == self.under.as_deref();
         self.select = r.made.iter().filter(here).map(|p| p.to_string_lossy().into_owned()).collect();
         if !r.moved.is_empty() {
