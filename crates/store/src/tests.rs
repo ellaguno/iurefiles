@@ -1,5 +1,5 @@
 use super::*;
-use iurefiles_model::Kind;
+use iurefiles_model::{Kind, Label, LabelKind};
 
 fn rec(id: u64, ext: &str, mtime: i64) -> FileRecord {
     FileRecord {
@@ -246,6 +246,100 @@ fn fragmento_de_lo_mas_relevante() {
     assert_eq!(m.iter().map(|r| &t[r.clone()]).collect::<Vec<_>>(), ["renta", "local"]);
     assert!(s.snippet("zzz", 1, 80).unwrap().is_none());
     assert!(s.snippet("tipo:txt", 1, 80).unwrap().is_none());
+}
+
+fn label(kind: LabelKind, name: &str, client: Option<u64>) -> Label {
+    Label { kind, name: name.into(), client, ..Label::default() }
+}
+
+fn target(at: u64, path: &str) -> org::Target {
+    org::Target { at, path: path.into(), size: 10, mtime: 5, node: None }
+}
+
+#[test]
+fn etiquetas_y_clientes() {
+    let d = tempfile::tempdir().unwrap();
+    let key = StoreKey::generate().unwrap();
+    let dir = d.path().join("i");
+    let s = Store::create(&dir, Some(&key)).unwrap();
+    let mut w = s.writer().unwrap();
+    let all = [(1, "/d/uno.pdf"), (2, "/d/dos.pdf"), (3, "/d/tres.pdf"), (4, "/d/x/cuatro.pdf")];
+    for (id, p) in all {
+        w.put(p, &rec(id, "pdf", 5), "la renta").unwrap();
+    }
+    w.finish().unwrap();
+    let (acme, obra, urgente) = s
+        .org()
+        .change(|o| {
+            let mut acme = label(LabelKind::Cliente, "  Ácme   del Norte ", None);
+            acme.aliases = vec!["Constructora Pérez".into()];
+            let acme = o.put_label(acme);
+            // El mismo nombre no se repite, aunque cambien acentos y mayúsculas.
+            assert_eq!(o.put_label(label(LabelKind::Cliente, "ACME del norte", None)), acme);
+            assert_eq!(o.put_label(label(LabelKind::Etiqueta, " ", None)), 0);
+            let obra = o.put_label(label(LabelKind::Proyecto, "Obra 12", Some(acme)));
+            let urgente = o.put_label(label(LabelKind::Etiqueta, "Urgente", Some(acme)));
+            o.link(&target(1, "/d/uno.pdf"), acme, true);
+            o.link(&target(2, "/d/dos.pdf"), obra, true);
+            o.link(&target(2, "/d/dos.pdf"), urgente, true);
+            o.link(&target(3, "/d/tres.pdf"), urgente, true);
+            (acme, obra, urgente)
+        })
+        .unwrap();
+    // Lo de un proyecto es también de su cliente; una etiqueta no tiene cliente.
+    assert_eq!(names(&s, "cliente:acme"), ["dos.pdf", "uno.pdf"]);
+    assert_eq!(names(&s, "client:\"del norte\""), ["dos.pdf", "uno.pdf"]);
+    assert_eq!(names(&s, "cliente:perez"), ["dos.pdf", "uno.pdf"]);
+    assert_eq!(names(&s, "renta cliente:acme etiqueta:urg"), ["dos.pdf"]);
+    assert_eq!(names(&s, "constructora"), ["dos.pdf", "uno.pdf"]);
+    assert_eq!(names(&s, "etiqueta:urgente -cliente:acme"), ["tres.pdf"]);
+    // Un cliente que se llama como un tipo de archivo o un año también se encuentra.
+    let odd = s.org().change(|o| {
+        let id = o.put_label(label(LabelKind::Cliente, "Video", None));
+        o.link(&target(4, "/d/x/cuatro.pdf"), id, true);
+        id
+    });
+    assert_eq!(names(&s, "video"), ["cuatro.pdf"]);
+    s.org().change(|o| o.remove_label(odd.unwrap())).unwrap();
+    assert_eq!(names(&s, "sin:vinculo"), ["cuatro.pdf"]);
+    assert_eq!(names(&s, "sin:cliente").len(), 3);
+    assert_eq!(names(&s, "sin:proyecto renta").len(), 3);
+    assert!(names(&s, "cliente:otro").is_empty());
+    assert!(s.search("sin:nada", 5).is_err());
+    let find = |q: Search| s.find(&Search { limit: 9, ..q }).unwrap().total;
+    assert_eq!(find(Search { label: Some(acme), ..Search::default() }), 2);
+    assert_eq!(find(Search { within: Some(vec!["/d/x".into()]), ..Search::default() }), 1);
+    assert_eq!(find(Search { within: Some(Vec::new()), ..Search::default() }), 0);
+    assert_eq!(s.org().now().counts, [(acme, 2), (obra, 1), (urgente, 2)].into());
+    assert_eq!(
+        s.org().now().labels_of("/d/dos.pdf").iter().map(|l| l.name.as_str()).collect::<Vec<_>>(),
+        ["Obra 12", "Urgente"]
+    );
+    drop(s);
+
+    // Todo sigue ahí al reabrir, y cifrado.
+    for e in fs::read_dir(&dir).unwrap().flatten().filter(|e| e.path().is_file()) {
+        let raw = fs::read(e.path()).unwrap();
+        assert!(!raw.windows(7).any(|w| w == b"Urgente"), "{:?}", e.path());
+    }
+    let s = Store::open(&dir, Some(&key)).unwrap();
+    assert_eq!(names(&s, "cliente:acme"), ["dos.pdf", "uno.pdf"]);
+    s.org().change(|o| o.remove_label(acme)).unwrap();
+    let o = s.org().now();
+    assert_eq!((o.labels[&obra].client, o.files.len()), (None, 2));
+    assert_eq!(names(&s, "proyecto:obra"), ["dos.pdf"]);
+}
+
+#[test]
+fn registro_de_asistentes() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::create(&d.path().join("i"), None).unwrap();
+    for i in 0..3 {
+        s.org().log(&org::LogEntry { at: i, tool: "x".into(), what: "y".into(), n: 0 }).unwrap();
+    }
+    assert_eq!(s.org().log_entries().unwrap().iter().map(|e| e.at).collect::<Vec<_>>(), [2, 1, 0]);
+    s.org().clear_log().unwrap();
+    assert!(s.org().log_entries().unwrap().is_empty());
 }
 
 /// Lo que se diría en voz alta.

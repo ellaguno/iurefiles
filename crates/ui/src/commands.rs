@@ -20,6 +20,13 @@ pub enum Cmd {
     Trash,
     Undo,
     SelectAll,
+    Assign,
+    NewLabel,
+    SaveSearch,
+    Repeated,
+    Lost,
+    ExportLinks,
+    ImportLinks,
     Back,
     Forward,
     Up,
@@ -39,7 +46,7 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 30] = [
+    pub const ALL: [Cmd; 37] = [
         Cmd::Open,
         Cmd::Reveal,
         Cmd::CopyPath,
@@ -54,6 +61,13 @@ impl Cmd {
         Cmd::Trash,
         Cmd::Undo,
         Cmd::SelectAll,
+        Cmd::Assign,
+        Cmd::NewLabel,
+        Cmd::SaveSearch,
+        Cmd::Repeated,
+        Cmd::Lost,
+        Cmd::ExportLinks,
+        Cmd::ImportLinks,
         Cmd::Back,
         Cmd::Forward,
         Cmd::Up,
@@ -88,6 +102,13 @@ impl Cmd {
             Cmd::Trash => "file.trash",
             Cmd::Undo => "file.undo",
             Cmd::SelectAll => "file.select_all",
+            Cmd::Assign => "file.assign",
+            Cmd::NewLabel => "label.new",
+            Cmd::SaveSearch => "search.save",
+            Cmd::Repeated => "organize.duplicates",
+            Cmd::Lost => "organize.lost",
+            Cmd::ExportLinks => "organize.export",
+            Cmd::ImportLinks => "organize.import",
             Cmd::Back => "go.back",
             Cmd::Forward => "go.forward",
             Cmd::Up => "go.up",
@@ -123,6 +144,13 @@ impl Cmd {
             Cmd::Trash => pick("Move to the trash", "Enviar a la papelera"),
             Cmd::Undo => pick("Undo the last file change", "Deshacer lo último"),
             Cmd::SelectAll => pick("Select all", "Seleccionar todo"),
+            Cmd::Assign => pick("Tag or link…", "Etiquetar o ligar…"),
+            Cmd::NewLabel => pick("New tag…", "Nueva etiqueta…"),
+            Cmd::SaveSearch => pick("Save this search…", "Guardar esta búsqueda…"),
+            Cmd::Repeated => pick("Find duplicate files", "Buscar archivos repetidos"),
+            Cmd::Lost => pick("Links whose file is missing", "Vínculos sin encontrar"),
+            Cmd::ExportLinks => pick("Export tags and links…", "Exportar etiquetas y vínculos…"),
+            Cmd::ImportLinks => pick("Import tags and links…", "Importar etiquetas y vínculos…"),
             Cmd::Back => pick("Back", "Atrás"),
             Cmd::Forward => pick("Forward", "Adelante"),
             Cmd::Up => pick("Up one folder", "Subir una carpeta"),
@@ -156,6 +184,13 @@ impl Cmd {
             Cmd::Trash => Icon::Trash,
             Cmd::Undo => Icon::Undo,
             Cmd::SelectAll => Icon::Check,
+            Cmd::Assign => Icon::Tag,
+            Cmd::NewLabel => Icon::Plus,
+            Cmd::SaveSearch => Icon::Star,
+            Cmd::Repeated => Icon::Sheet,
+            Cmd::Lost => Icon::Warning,
+            Cmd::ExportLinks => Icon::Export,
+            Cmd::ImportLinks => Icon::Open,
             Cmd::Back => Icon::ChevronLeft,
             Cmd::Forward => Icon::ChevronRight,
             Cmd::Up => Icon::ChevronUp,
@@ -185,6 +220,8 @@ impl Cmd {
             Cmd::Trash => KeyboardShortcut::new(Modifiers::NONE, Key::Delete),
             Cmd::Undo => KeyboardShortcut::new(ctrl, Key::Z),
             Cmd::SelectAll => KeyboardShortcut::new(ctrl, Key::A),
+            Cmd::Assign => KeyboardShortcut::new(ctrl, Key::T),
+            Cmd::SaveSearch => KeyboardShortcut::new(ctrl, Key::S),
             Cmd::Back => KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft),
             Cmd::Forward => KeyboardShortcut::new(Modifiers::ALT, Key::ArrowRight),
             Cmd::Up => KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp),
@@ -224,6 +261,7 @@ impl Cmd {
                 | Cmd::Copy
                 | Cmd::Cut
                 | Cmd::Trash
+                | Cmd::Assign
         )
     }
 

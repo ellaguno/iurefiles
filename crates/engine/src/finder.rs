@@ -178,7 +178,7 @@ fn find(store: &Store, search: Search) -> Answer {
 
 /// Los que se quedan fuera por un filtro que se olvidó puesto.
 fn wide(store: &Store, s: &Search) -> Option<usize> {
-    let filtered = !s.kinds.is_empty() || s.under.is_some();
+    let filtered = !s.kinds.is_empty() || s.under.is_some() || s.label.is_some();
     if s.text.trim().is_empty() || !filtered {
         return None;
     }

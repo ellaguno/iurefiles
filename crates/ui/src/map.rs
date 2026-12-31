@@ -77,11 +77,12 @@ impl Main {
             }
         }
         let by_kind = self.prefs.map_by_kind;
-        if let Some((s, k, generation, at)) = &m.asked
+        let generation = status.generation.wrapping_add(self.core.store.org().rev());
+        if let Some((s, k, seen, at)) = &m.asked
             && *s == want
             && *k == by_kind
         {
-            if *generation == status.generation {
+            if *seen == generation {
                 return;
             }
             let left = REFRESH.saturating_sub(at.elapsed());
@@ -92,7 +93,7 @@ impl Main {
         } else {
             m.picked = None;
         }
-        m.asked = Some((want.clone(), by_kind, status.generation, Instant::now()));
+        m.asked = Some((want.clone(), by_kind, generation, Instant::now()));
         let ctx = ctx.clone();
         let wake = Arc::new(move || ctx.request_repaint());
         m.coming = Some(iurefiles_engine::map(Arc::clone(&self.core.store), want, by_kind, wake));

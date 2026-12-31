@@ -1,7 +1,7 @@
 # Plan: IureFiles, encontrar y ligar archivos locales
 
-Estado: **fase 1 construida** (2026-12-30), falta el uso diario. Resultados en [fase-0.md](fase-0.md) y
-[fase-1.md](fase-1.md).
+Estado: **fase 2 construida** (2026-12-31), falta el uso diario. Resultados en [fase-0.md](fase-0.md),
+[fase-1.md](fase-1.md) y [fase-2.md](fase-2.md).
 
 ## 1. Qué es
 
@@ -287,8 +287,9 @@ No hay herramientas para abrir, mover, borrar, etiquetar o ligar. Con la fase 3,
 
 **Cómo funciona.** redb admite un solo proceso, así que la ventana y `iurefiles --mcp` no pueden abrir el índice
 a la vez. Se copia lo que ya hace `iuredesk-mcp-server`: con la app abierta, la llamada pasa por un puente
-local a su proceso; con la app cerrada, se abre el índice solo durante la llamada. El protocolo es
-`iurefficient_connect::mcp_server`, el mismo de IureOCR e IureDesk.
+local a su proceso; con la app cerrada, se abre el índice solo durante la llamada. El protocolo es el mismo de
+IureOCR e IureDesk, pero escrito aparte en `crates/mcp`: `iurefficient-connect` traería un cliente HTTP a un
+programa que promete no conectarse a internet.
 
 ## 8. Privacidad y seguridad
 
@@ -334,6 +335,8 @@ imágenes, HEIC y PDF, cifrado, exclusiones. Linux primero.
 abandona el buscador propio y se evalúa ofrecer solo los vínculos.
 
 ### Fase 2 — Organizar
+
+**Construida** (2026-12-31); resultados en [fase-2.md](fase-2.md). Falta publicar en Windows y macOS.
 
 Etiquetas, clientes, proyectos y contactos propios, vínculos que sobreviven a mover y renombrar,
 búsquedas guardadas, duplicados, exportar los vínculos. Búsqueda por MCP (§7.1). Windows y macOS.

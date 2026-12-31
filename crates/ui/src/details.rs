@@ -4,6 +4,7 @@ use egui::{RichText, Ui, vec2};
 use iurefficient_ui::{pick, theme};
 use iurefiles_engine::{Row, is_indexed};
 use iurefiles_model::Kind;
+use iurefiles_store::org::State;
 
 use crate::apps::Apps;
 use crate::text;
@@ -27,7 +28,7 @@ pub fn why(row: &Row) -> Option<&'static str> {
     text::why_no_text(&row.rec).filter(|_| known)
 }
 
-pub fn tip(ui: &mut Ui, row: &Row, apps: &mut Apps) {
+pub fn tip(ui: &mut Ui, row: &Row, apps: &mut Apps, org: &State) {
     let c = theme::colors(ui);
     ui.set_max_width(380.0);
     ui.spacing_mut().item_spacing.y = 3.0;
@@ -38,6 +39,10 @@ pub fn tip(ui: &mut Ui, row: &Row, apps: &mut Apps) {
     ui.add(muted(text::short_path(&row.path)));
     if let Some(w) = why(row) {
         ui.add(muted(w.into()));
+    }
+    let labels: Vec<&str> = org.labels_of(&row.path).iter().map(|l| l.name.as_str()).collect();
+    if !labels.is_empty() {
+        ui.add(egui::Label::new(RichText::new(labels.join(" · ")).font(small.clone()).color(c.text)).wrap());
     }
     if !crate::apps::KNOWS || row.dir {
         return;

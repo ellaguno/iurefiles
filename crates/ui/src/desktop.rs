@@ -79,11 +79,32 @@ fn launch(c: &mut Command) -> std::io::Result<()> {
 
 /// Abre el selector de carpetas del sistema sin detener la ventana.
 pub fn pick_folder(ctx: &egui::Context) -> Receiver<Option<PathBuf>> {
+    in_dialog(ctx, || rfd::FileDialog::new().set_title(pick("Choose a folder", "Elige una carpeta")).pick_folder())
+}
+
+/// Elige dónde guardar, sin detener la ventana.
+pub fn save_file(ctx: &egui::Context, name: String) -> Receiver<Option<PathBuf>> {
+    in_dialog(ctx, move || {
+        let d = rfd::FileDialog::new().set_title(pick("Export to", "Exportar a")).set_file_name(name);
+        let backup = pick("Full backup (JSON)", "Respaldo completo (JSON)");
+        let sheet = pick("Spreadsheet (CSV)", "Hoja de cálculo (CSV)");
+        d.add_filter(backup, &["json"]).add_filter(sheet, &["csv"]).save_file()
+    })
+}
+
+/// Elige un archivo. `ext`: solo de esa extensión.
+pub fn pick_file(ctx: &egui::Context, ext: Option<&'static str>) -> Receiver<Option<PathBuf>> {
+    in_dialog(ctx, move || {
+        let d = rfd::FileDialog::new().set_title(pick("Choose a file", "Elige un archivo"));
+        ext.map_or(d.clone(), |e| d.add_filter(e.to_uppercase(), &[e])).pick_file()
+    })
+}
+
+fn in_dialog(ctx: &egui::Context, ask: impl FnOnce() -> Option<PathBuf> + Send + 'static) -> Receiver<Option<PathBuf>> {
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let dir = rfd::FileDialog::new().set_title(pick("Choose a folder", "Elige una carpeta")).pick_folder();
-        let _ = tx.send(dir);
+        let _ = tx.send(ask());
         ctx.request_repaint();
     });
     rx

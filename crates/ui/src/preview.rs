@@ -4,11 +4,12 @@ use std::time::{Duration, Instant};
 
 use egui::{Context, RichText, TextureHandle, Ui, vec2};
 use iurefficient_ui::{Icon, icons, pick, segmented, theme};
-use iurefiles_engine::{Ask, Image, Row, Want, can_preview, can_read_now, can_view_now};
+use iurefiles_engine::{Ask, Image, Row, Want, can_preview, can_read_now, can_view_now, is_indexed};
 use iurefiles_extract::view::{View, ViewKind};
 use iurefiles_media::can_play;
 use iurefiles_model::{Kind, Status};
 use iurefiles_store::Marks;
+use iurefiles_store::org::State;
 
 use crate::app::Core;
 use crate::apps::Apps;
@@ -76,6 +77,8 @@ pub struct Preview {
     chose: bool,
     /// El usuario aceptó descargarlo de la red para verlo.
     fetch: bool,
+    /// Etiqueta que se tocó, para ver todo lo suyo.
+    pub label: Option<u64>,
 }
 
 impl Preview {
@@ -148,7 +151,13 @@ impl Preview {
     ) -> Option<Cmd> {
         let file = (row.rec.id, row.rec.mtime);
         if self.file != Some(file) {
-            *self = Self { file: Some(file), since: Some(Instant::now()), tab: self.tab, ..Self::default() };
+            *self = Self {
+                file: Some(file),
+                since: Some(Instant::now()),
+                tab: self.tab,
+                label: self.label,
+                ..Self::default()
+            };
         }
         let settled = self.since.is_none_or(|t| t.elapsed() >= SETTLE);
         if !settled {
@@ -162,7 +171,7 @@ impl Preview {
         if ask && self.fetch {
             row.rec = there;
         }
-        let cmd = self.header(ui, &row, query, apps);
+        let cmd = self.header(ui, &row, query, apps, &core.store.org().now());
         if row.dir {
             return cmd;
         }
@@ -217,7 +226,28 @@ impl Preview {
         if self.chose || !self.by_content(row) { self.tab == Tab::Text } else { !query.trim().is_empty() }
     }
 
-    fn header(&mut self, ui: &mut Ui, row: &Row, query: &str, apps: &mut Apps) -> Option<Cmd> {
+    /// Sus etiquetas y vínculos, y el botón para ponerle más.
+    fn labels_ui(&mut self, ui: &mut Ui, row: &Row, org: &State) -> Option<Cmd> {
+        let mut cmd = None;
+        let labels = org.labels_of(&row.path);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            for l in &labels {
+                let tip = pick("See everything with this", "Ver todo lo que la tiene");
+                if crate::organize::chip(ui, l, false).on_hover_text(tip).clicked() {
+                    self.label = Some(l.id);
+                }
+            }
+            let tip = Cmd::Assign.tip(ui.ctx());
+            let add = if labels.is_empty() { pick("+ Tag or link", "+ Etiquetar o ligar") } else { "+" };
+            if ui.small_button(add).on_hover_text(tip).clicked() {
+                cmd = Some(Cmd::Assign);
+            }
+        });
+        cmd
+    }
+
+    fn header(&mut self, ui: &mut Ui, row: &Row, query: &str, apps: &mut Apps, org: &State) -> Option<Cmd> {
         let c = theme::colors(ui);
         let mut cmd = None;
         let name = row.name();
@@ -231,6 +261,9 @@ impl Preview {
         }
         if !row.dir {
             self.app_ui(ui, row, apps);
+        }
+        if is_indexed(&row.rec) && !row.dir {
+            cmd = self.labels_ui(ui, row, org);
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button(Cmd::Open.label()).clicked() {

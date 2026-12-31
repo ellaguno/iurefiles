@@ -4,6 +4,7 @@
 
 mod app;
 mod apps;
+mod assistants;
 mod card;
 mod clip;
 mod commands;
@@ -16,9 +17,11 @@ mod header;
 mod kinds;
 mod map;
 mod media;
+mod organize;
 mod pane;
 mod pathbar;
 mod preview;
+mod repeated;
 mod settings;
 mod sidebar;
 mod text;

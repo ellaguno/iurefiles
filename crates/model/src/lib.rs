@@ -1,5 +1,8 @@
 //! Tipos comunes de IureFiles. Sin E/S.
 
+mod org;
+
+pub use org::{FileId, Label, LabelKind, Linked, Place, Saved};
 use serde::{Deserialize, Serialize};
 
 /// Familia de un archivo, por su extensión.

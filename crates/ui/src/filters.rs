@@ -55,7 +55,7 @@ impl Main {
 
     /// Conserva lo que se escribió y quita lo demás.
     pub(crate) fn search_everywhere(&mut self) {
-        self.kind = None;
+        (self.kind, self.label) = (None, None);
         if self.under.is_some() {
             self.go(None);
         }

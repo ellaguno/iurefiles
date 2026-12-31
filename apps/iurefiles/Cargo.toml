@@ -15,6 +15,7 @@ workspace = true
 iurefiles-crypt = { workspace = true }
 iurefiles-engine = { workspace = true }
 iurefiles-extract = { workspace = true }
+iurefiles-mcp = { workspace = true }
 iurefiles-media = { workspace = true }
 iurefiles-store = { workspace = true }
 iurefiles-ui = { workspace = true }
@@ -24,6 +25,7 @@ egui = { workspace = true }
 iurefficient-ui = { workspace = true }
 keyring = { workspace = true }
 redb = { workspace = true }
+serde_json = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { workspace = true, features = ["async-secret-service", "async-io", "crypto-rust"] }
@@ -35,6 +37,7 @@ keyring = { workspace = true, features = ["windows-native"] }
 keyring = { workspace = true, features = ["apple-native"] }
 
 [dev-dependencies]
+iurefiles-model = { workspace = true }
 tempfile = { workspace = true }
 
 # Paquetes de Linux: los arma packaging/linux/empaquetar.sh. La ventana abre OpenGL, Wayland o X11 y

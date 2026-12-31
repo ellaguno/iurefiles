@@ -12,7 +12,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+iurefiles-model = { workspace = true }
 ignore = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

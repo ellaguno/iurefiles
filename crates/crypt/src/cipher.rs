@@ -209,12 +209,14 @@ pub struct Keys {
     pub thumbs: Arc<Xts>,
     /// Índice de búsqueda.
     pub text: Arc<Xts>,
+    /// Etiquetas y vínculos.
+    pub links: Arc<Xts>,
 }
 
 impl Keys {
     pub fn new(key: &StoreKey) -> Self {
         let x = |usage| Arc::new(Xts::derived(key, usage));
-        Self { records: x("records"), thumbs: x("thumbs"), text: x("text") }
+        Self { records: x("records"), thumbs: x("thumbs"), text: x("text"), links: x("links") }
     }
 }
 

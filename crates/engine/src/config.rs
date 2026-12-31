@@ -8,6 +8,23 @@ use serde::{Deserialize, Serialize};
 
 const KEY: &str = "config";
 
+/// Lo que puede consultar un asistente de IA. Apagado mientras el usuario no diga otra cosa.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Assistants {
+    pub on: bool,
+    /// Carpetas del índice que puede ver, de una en una. Una carpeta nueva entra apagada.
+    pub folders: Vec<PathBuf>,
+}
+
+impl Assistants {
+    /// Lo que de verdad se le deja ver.
+    pub fn allowed(&self) -> Vec<String> {
+        let all = self.folders.iter().filter(|_| self.on);
+        all.map(|f| f.to_string_lossy().into_owned()).collect()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -17,11 +34,18 @@ pub struct Config {
     pub paused: bool,
     /// No leer contenido con batería.
     pub spare_battery: bool,
+    pub assistants: Assistants,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { sources: Vec::new(), exclude: Vec::new(), paused: false, spare_battery: true }
+        Self {
+            sources: Vec::new(),
+            exclude: Vec::new(),
+            paused: false,
+            spare_battery: true,
+            assistants: Assistants::default(),
+        }
     }
 }
 
@@ -37,6 +61,12 @@ pub enum SourceError {
 impl Config {
     pub fn load(store: &Store) -> Self {
         store.meta(KEY).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    /// Un permiso es de una carpeta del índice: se va con ella.
+    pub(crate) fn tidy(&mut self) {
+        let sources = &self.sources;
+        self.assistants.folders.retain(|f| sources.contains(f));
     }
 
     pub fn save(&self, store: &Store) -> iurefiles_store::Result<()> {

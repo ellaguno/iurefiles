@@ -63,3 +63,37 @@ jobs:
           name: iurefiles-linux-x64
           path: dist/*
           retention-days: 30
+
+  # Solo para probar: sin firmar, Windows y macOS advierten al abrirlos. No van en las releases.
+  otros:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, name: iurefiles-windows-x64 }
+          - { os: macos-15, name: iurefiles-macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust (versión fijada en rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilar
+        run: cargo build --release --locked -p iurefiles
+      - name: Preparar
+        run: |
+          mkdir dist
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp target/release/iurefiles.exe LICENSE NOTICE dist/
+          else
+            packaging/macos/empaquetar.sh dist
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          retention-days: 30
