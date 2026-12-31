@@ -25,8 +25,10 @@ mod preview;
 mod repeated;
 mod settings;
 mod sidebar;
+mod strata;
 mod text;
 mod thumbs;
+mod tiles;
 mod work;
 
 pub use app::{Blocked, Core, FilesApp, Host};

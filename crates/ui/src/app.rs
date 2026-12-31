@@ -366,6 +366,8 @@ pub struct Prefs {
     pub list_zoom: usize,
     pub grid_zoom: usize,
     pub map_by_kind: bool,
+    /// El mapa en capas, en lugar de mosaico.
+    pub map_layers: bool,
     pub preview: bool,
     /// Como la escribe [`FontChoice::key`].
     pub font: String,
@@ -394,6 +396,7 @@ impl Default for Prefs {
             list_zoom: 0,
             grid_zoom: GRID_ZOOM,
             map_by_kind: false,
+            map_layers: false,
             preview: true,
             font: FontChoice::Bundled.key(),
             text_pct: 100,

@@ -14,6 +14,8 @@ use crate::{Row, Wake};
 
 /// Lo que sea menor que esta parte del total no se alcanzaría a ver.
 const TINY: u64 = 40_000;
+/// Días sin cambios para contarse como olvidado: unos seis meses.
+pub const IDLE_DAYS: i64 = 183;
 /// Archivos que se cuentan.
 const MAX_FILES: usize = 2_000_000;
 
@@ -33,6 +35,8 @@ pub struct Node {
     pub kids: Vec<Node>,
     /// Muchos archivos chicos juntos.
     pub rest: bool,
+    /// Cuánto de `size` no se ha modificado en [`IDLE_DAYS`].
+    pub idle: u64,
 }
 
 impl Node {
@@ -75,25 +79,35 @@ fn make(store: &Store, search: Search, by_kind: bool) -> Result<Map, String> {
     if !search.kinds.is_empty() {
         files.retain(|(_, r)| search.kinds.contains(&r.kind));
     }
+    let since = crate::indexer::now_millis() - IDLE_DAYS * 86_400_000;
     let root = if by_kind {
         let mut groups: BTreeMap<Kind, Vec<(String, FileRecord)>> = BTreeMap::new();
         for f in files {
             groups.entry(f.1.kind).or_default().push(f);
         }
         let total = groups.values().flatten().map(|f| f.1.size).sum::<u64>();
-        let kids = groups.into_iter().map(|(k, f)| Node { path: String::new(), kind: Some(k), ..tree(f, total) });
+        let kids = groups.into_iter().map(|(k, f)| Node {
+            name: String::new(),
+            path: String::new(),
+            kind: Some(k),
+            ..tree(f, total, since)
+        });
         gather(String::new(), kids.collect(), 0)
     } else {
         let total = files.iter().map(|f| f.1.size).sum();
-        tree(files, total)
+        tree(files, total, since)
     };
     Ok(Map { search, by_kind, root, kinds })
+}
+
+fn add(kids: &[Node]) -> (u64, u64, u64) {
+    kids.iter().fold((0, 0, 0), |(s, n, o), k| (s + k.size, n + k.files, o + k.idle))
 }
 
 /// Suma lo de dentro.
 fn gather(path: String, mut kids: Vec<Node>, floor: u64) -> Node {
     kids.sort_by_key(|k| Reverse(k.size));
-    let (size, files) = kids.iter().fold((0, 0), |(s, n), k| (s + k.size, n + k.files));
+    let (size, files, idle) = add(&kids);
     let mut by: BTreeMap<Kind, u64> = BTreeMap::new();
     for k in &kids {
         if let Some(kind) = k.kind {
@@ -104,12 +118,12 @@ fn gather(path: String, mut kids: Vec<Node>, floor: u64) -> Node {
     let small = kids.partition_point(|k| k.size >= floor.max(1));
     let rest = kids.split_off(small);
     if !rest.is_empty() {
-        let (size, files) = rest.iter().fold((0, 0), |(s, n), k| (s + k.size, n + k.files));
+        let (size, files, idle) = add(&rest);
         let kind = rest.first().and_then(|k| k.kind);
-        kids.push(Node { size, files, kind, rest: true, ..Node::default() });
+        kids.push(Node { size, files, idle, kind, rest: true, ..Node::default() });
     }
     let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Node { name, path, size, files, kind, kids, ..Node::default() }
+    Node { name, path, size, files, idle, kind, kids, ..Node::default() }
 }
 
 #[derive(Default)]
@@ -118,7 +132,7 @@ struct Dir {
     files: Vec<Node>,
 }
 
-fn tree(files: Vec<(String, FileRecord)>, total: u64) -> Node {
+fn tree(files: Vec<(String, FileRecord)>, total: u64, since: i64) -> Node {
     let mut top = Dir::default();
     for (path, rec) in files {
         let mut at = &mut top;
@@ -132,7 +146,8 @@ fn tree(files: Vec<(String, FileRecord)>, total: u64) -> Node {
             at = at.dirs.entry(p.to_string()).or_default();
         }
         let (size, kind) = (rec.size, Some(rec.kind));
-        at.files.push(Node { name, path, size, files: 1, kind, rec: Some(Box::new(rec)), ..Node::default() });
+        let idle = if rec.mtime < since { size } else { 0 };
+        at.files.push(Node { name, path, size, files: 1, idle, kind, rec: Some(Box::new(rec)), ..Node::default() });
     }
     // Lo que tienen todos en común no se dibuja.
     let mut prefix = String::new();
@@ -168,7 +183,7 @@ mod tests {
             let rec = FileRecord {
                 id,
                 size,
-                mtime: 1,
+                mtime: if size == 500_000 { crate::indexer::now_millis() } else { 1 },
                 kind: Kind::of_ext(&ext),
                 ext,
                 status: Status::SoloNombre,
@@ -186,6 +201,8 @@ mod tests {
         let m = make(&store, Search::default(), false).unwrap();
         assert_eq!((m.root.path.as_str(), m.root.size, m.root.files), ("/c", 1_440_002, 4));
         assert_eq!(m.kinds[&Kind::Video], (1_400_000, 2));
+        // Todos son de 1970 menos uno, de hoy.
+        assert_eq!((m.root.idle, m.root.kids[0].idle), (940_002, 900_000));
         let v = &m.root.kids[0];
         assert_eq!((v.name.as_str(), v.kind, v.kids[0].name.as_str()), ("v", Some(Kind::Video), "a.mp4"));
         // Lo que no se vería queda junto.
@@ -193,5 +210,7 @@ mod tests {
         assert!(t.kids[1].rest && t.kids[1].size == 2);
         let m = make(&store, Search { kinds: vec![Kind::Texto], ..Search::default() }, true).unwrap();
         assert_eq!((m.root.kids.len(), m.root.size, m.kinds.len()), (1, 40_002, 2));
+        // Un tipo no lleva el nombre de la carpeta en la que casualmente está todo.
+        assert!(m.root.kids[0].name.is_empty() && m.root.kids[0].path.is_empty());
     }
 }

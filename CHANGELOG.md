@@ -4,6 +4,12 @@ Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su
 
 ## Sin publicar
 
+- **El mapa de tamaños, rediseñado.** En mosaico, cada carpeta es un panel del color de lo que más tiene; al
+  elegir un archivo sale su tarjeta para abrirlo, verlo en su carpeta o mandarlo a la papelera. Al entrar a
+  una carpeta, crece desde su lugar.
+- **Nueva vista en capas:** una por carpeta o por tipo, con sus partes de mayor a menor.
+- Una dona resume cuánto ocupa cada tipo; con un clic, el mapa se queda solo con ese.
+- Un reloj señala lo que ocupa bastante y casi no ha cambiado en más de 6 meses. Solo lo señala.
 - Se puede usar en cuanto se abre: mientras se desbloquea el llavero y abre el índice ya recorres tus
   carpetas, abres archivos y escribes lo que buscas. Al terminar, sigue donde te quedaste.
 - Ya no aparece un momento la pantalla de bienvenida antes de tus archivos.

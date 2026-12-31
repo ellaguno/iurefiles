@@ -670,7 +670,7 @@ fn permiso_para_asistentes() {
 #[test]
 fn mapa_y_palabras_de_tipo() {
     let big = "x".repeat(40_000);
-    let (_d, _docs, mut h) =
+    let (_d, docs, mut h) =
         with_folder(&[("v/a.mp4", &big), ("v/Enya.OrinocoFlow.mid", "MThd"), ("t/nota.txt", "hola")]);
     let ctrl = egui::Modifiers::COMMAND;
     // Se busca por su tipo con palabras, y se dice qué se entendió.
@@ -703,4 +703,14 @@ fn mapa_y_palabras_de_tipo() {
     h.drag_at(at);
     h.drop_at(at);
     until(&mut h, "a.mp4", true);
+    until(&mut h, "Ver en su carpeta", true);
+    // En capas sigue elegido.
+    h.get_by_label("Capas").click();
+    h.run_steps(40);
+    until(&mut h, "Ver en su carpeta", true);
+    // Desde su tarjeta se manda a la papelera, y desaparece del mapa.
+    h.get_by_label("A la papelera").click();
+    until(&mut h, "2 archivos · 8 B", true);
+    until(&mut h, "Ver en su carpeta", false);
+    assert!(!docs.join("v/a.mp4").exists());
 }
