@@ -16,8 +16,10 @@ iurefiles-engine = { workspace = true }
 iurefiles-extract = { workspace = true }
 iurefiles-media = { workspace = true }
 iurefiles-model = { workspace = true }
+iurefiles-ops = { workspace = true }
 iurefiles-scan = { workspace = true }
 iurefiles-store = { workspace = true }
+arboard = { workspace = true }
 chrono = { workspace = true }
 directories = { workspace = true }
 egui = { workspace = true }

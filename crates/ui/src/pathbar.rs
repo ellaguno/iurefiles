@@ -7,6 +7,7 @@ use iurefficient_ui::{Icon, icons, pick, theme};
 
 use crate::app::{Main, folder_name};
 use crate::commands::Cmd;
+use crate::kinds;
 
 const GAP: f32 = 18.0;
 
@@ -28,6 +29,9 @@ impl Main {
                 }
                 ui.add_space(6.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.under.is_some() && kinds::cmd_button(ui, Cmd::NewFolder).clicked() {
+                        run = Some(Cmd::NewFolder);
+                    }
                     if self.under.is_some() && !indexed {
                         let tip = pick(
                             "This folder is not in your index: only names are searched here. Add it to search inside files.",

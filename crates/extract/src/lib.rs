@@ -7,11 +7,20 @@
 mod hyphens;
 mod iureocr;
 mod office;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod office_view_tests;
+mod ooxml;
+mod paper;
 mod pdf;
 mod picture;
 mod plain;
 pub mod pool;
+mod sheets;
+mod slides;
+mod thumb;
 pub mod view;
+mod word;
 pub mod worker;
 
 use std::fs::File;
@@ -22,7 +31,7 @@ use iurefiles_model::{Kind, Status};
 use serde::{Deserialize, Serialize};
 
 pub use iureocr::{Ocr, OcrRead};
-pub use picture::{MAX_PX, Picture, PictureRequest, can_picture};
+pub use picture::{MAX_PX, Picture, PictureRequest, can_picture, can_thumb};
 
 /// Texto máximo por archivo, en bytes; lo que sigue no se busca.
 pub const MAX_TEXT: usize = 4 * 1024 * 1024;
@@ -139,7 +148,7 @@ pub fn can_read(ext: &str) -> bool {
 
 /// ¿Se muestra por su contenido, sea lo que sea? No los formatos que tienen su propio lector.
 pub fn can_view(ext: &str) -> bool {
-    matches!(format_of(ext), None | Some(Format::Plain | Format::Html))
+    matches!(format_of(ext), None | Some(Format::Plain | Format::Html | Format::Docx | Format::Xlsx))
 }
 
 /// ¿Es una imagen que IureOCR sabe reconocer?

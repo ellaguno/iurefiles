@@ -18,9 +18,9 @@ const MAX_PART: u64 = 256 * 1024 * 1024;
 /// Firma de los archivos OLE: un `.docx` con contraseña es uno de estos.
 const OLE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
-type Zip = ZipArchive<BufReader<File>>;
+pub(crate) type Zip = ZipArchive<BufReader<File>>;
 
-fn open(mut f: File) -> Result<Zip, ExtractError> {
+pub(crate) fn open(mut f: File) -> Result<Zip, ExtractError> {
     let mut magic = [0u8; 8];
     let n = f.read(&mut magic)?;
     f.seek(SeekFrom::Start(0))?;
@@ -38,7 +38,7 @@ fn open(mut f: File) -> Result<Zip, ExtractError> {
 ///
 /// `want` recibe el nombre en minúsculas y con `/`: la norma no distingue mayúsculas y hay programas que
 /// escriben `XL\Workbook.xml`.
-fn parts(zip: &Zip, want: impl Fn(&str) -> bool) -> Vec<String> {
+pub(crate) fn parts(zip: &Zip, want: impl Fn(&str) -> bool) -> Vec<String> {
     let mut v: Vec<String> =
         zip.file_names().filter(|n| want(&n.to_ascii_lowercase().replace('\\', "/"))).map(str::to_string).collect();
     v.sort_by_key(|n| (n.len(), n.clone()));
@@ -126,7 +126,7 @@ pub(crate) fn odf(f: File) -> Result<TextBuf, ExtractError> {
     Ok(out)
 }
 
-fn entry<'a>(zip: &'a mut Zip, name: &str) -> Result<impl std::io::BufRead + use<'a>, ExtractError> {
+pub(crate) fn entry<'a>(zip: &'a mut Zip, name: &str) -> Result<impl std::io::BufRead + use<'a>, ExtractError> {
     match zip.by_name(name) {
         Ok(f) if f.encrypted() => Err(ExtractError::Protected),
         Ok(f) => Ok(BufReader::new(f.take(MAX_PART))),

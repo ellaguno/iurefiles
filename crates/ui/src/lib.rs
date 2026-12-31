@@ -4,8 +4,10 @@
 
 mod app;
 mod apps;
+mod clip;
 mod commands;
 pub mod desktop;
+mod details;
 mod doc;
 mod grid;
 mod header;
@@ -18,5 +20,7 @@ mod settings;
 mod sidebar;
 mod text;
 mod thumbs;
+mod work;
 
 pub use app::{Blocked, Core, FilesApp, Host};
+pub use iurefiles_ops::Trash;

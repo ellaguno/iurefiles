@@ -219,3 +219,36 @@ fn buscador_en_segundo_plano() {
     f.ask(Ask::Find(Search { text: "antes:ayer".into(), ..Search::default() }));
     assert!(matches!(get(), Answer::Failed { .. }));
 }
+
+#[test]
+fn sigue_lo_que_se_mueve_sin_volver_a_leerlo() {
+    let t = T::new();
+    t.write("Acme/contrato.txt", "la renta mensual");
+    t.write("Acme/sub/anexo.txt", "la renta del anexo");
+    t.write("nota.txt", "una renta");
+    // Anota cada archivo que lee.
+    let log = t.index.with_extension("log");
+    let r = t.start_with(&WORKER.replace("echo \"{", &format!("echo \"$p\" >> '{}'; echo \"{{", log.display())));
+    r.engine.send(Command::Add(t.docs.clone()));
+    r.until("leer", |r| r.find("renta").len() == 3);
+    let id = |n: &str| r.store.files().unwrap().get(t.docs.join(n).to_str().unwrap()).map(|f| f.id);
+    let before = (id("Acme/contrato.txt"), id("Acme/sub/anexo.txt"));
+    let read = || fs::read_to_string(&log).unwrap().lines().count();
+    assert_eq!(read(), 3);
+
+    fs::rename(t.docs.join("Acme"), t.docs.join("Clientes")).unwrap();
+    r.engine.send(Command::Moved(vec![(t.docs.join("Acme"), t.docs.join("Clientes"))]));
+    r.until("seguir", |r| r.find("renta carpeta:clientes").len() == 2);
+    assert_eq!((id("Clientes/contrato.txt"), id("Clientes/sub/anexo.txt")), before);
+    assert_eq!(id("Acme/contrato.txt"), None);
+    r.engine.send(Command::Rescan);
+    // El repaso no encuentra nada nuevo que leer.
+    std::thread::sleep(Duration::from_millis(1500));
+    r.until("repasar", |r| r.engine.status().phase == Phase::Idle && r.engine.status().pending == 0);
+    assert_eq!((read(), r.find("renta").len()), (3, 3));
+
+    // Lo que se va a la papelera deja de aparecer enseguida.
+    fs::remove_dir_all(t.docs.join("Clientes/sub")).unwrap();
+    r.engine.send(Command::Gone(vec![t.docs.join("Clientes/sub")]));
+    r.until("quitar", |r| r.find("renta") == ["contrato.txt", "nota.txt"]);
+}

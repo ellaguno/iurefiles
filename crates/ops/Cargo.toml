@@ -1,0 +1,30 @@
+[package]
+name = "iurefiles-ops"
+description = "Crear, renombrar, copiar, mover y enviar a la papelera, con deshacer. Lo único que cambia archivos del usuario"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+iurefiles-scan = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+chrono = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+trash = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

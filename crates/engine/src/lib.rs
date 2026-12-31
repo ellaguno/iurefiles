@@ -17,7 +17,7 @@ pub use browse::{Listing, Look, is_indexed, list};
 pub use config::{Config, SourceError, clean};
 pub use finder::{Answer, Ask, Finder, Row};
 pub use indexer::{Command, Engine, Options, Pause, Phase, SourceState, SourceStatus, Status};
-pub use previews::{Image, Previews, Ready, Want, can_preview, can_read_now, can_view_now};
+pub use previews::{Image, Previews, Ready, Want, can_preview, can_read_now, can_thumb, can_view_now};
 
 /// Avisa a la interfaz de que hay algo nuevo que dibujar. Se llama desde cualquier hilo.
 pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;

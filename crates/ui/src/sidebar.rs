@@ -11,7 +11,7 @@ use iurefiles_engine::Status;
 use iurefiles_engine::places::{self, Places};
 use iurefiles_model::Kind;
 
-use crate::app::{Main, folder_name};
+use crate::app::{Confirm, Main, folder_name};
 use crate::commands::Cmd;
 use crate::{kinds, pane, text};
 
@@ -130,6 +130,19 @@ impl Main {
                     if r.clicked() {
                         go = Some(Some(src.path.clone()));
                     }
+                    r.context_menu(|ui| {
+                        if ui.button(Cmd::Open.label()).clicked() {
+                            go = Some(Some(src.path.clone()));
+                        }
+                        if ui.button(Cmd::Reveal.label()).clicked() {
+                            let p = src.path.clone();
+                            std::thread::spawn(move || crate::desktop::reveal(&p));
+                        }
+                        ui.separator();
+                        if ui.button(pick("Remove from IureFiles…", "Quitar de IureFiles…")).clicked() {
+                            self.confirm = Some(Confirm::Forget(src.path.clone()));
+                        }
+                    });
                     let tip = src.path.display().to_string();
                     r.on_hover_text(note.map_or(tip.clone(), |n| format!("{tip}\n{n}")));
                 }

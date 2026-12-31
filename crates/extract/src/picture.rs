@@ -13,6 +13,8 @@ use image::{DynamicImage, ImageDecoder, ImageReader, Limits, Rgb, RgbImage};
 use pdfcraft_render::{PageRenderer, RenderConfig, RenderRequest};
 use serde::{Deserialize, Serialize};
 
+use crate::{ExtractError, slides, thumb};
+
 /// Lado más grande que se puede pedir.
 pub const MAX_PX: u32 = 4096;
 /// Memoria de una imagen ya abierta (unos 170 megapixeles).
@@ -36,7 +38,7 @@ pub struct Picture {
     pub pages: usize,
 }
 
-mod b64 {
+pub(crate) mod b64 {
     use super::STANDARD;
     use base64::Engine as _;
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
@@ -53,7 +55,13 @@ mod b64 {
 /// ¿Se puede hacer una imagen de un archivo con esta extensión?
 pub fn can_picture(ext: &str) -> bool {
     matches!(ext, "pdf" | "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif")
+        || slides::is_slides(ext)
         || iurefiles_media::is_video(ext)
+}
+
+/// ¿Y una miniatura? También de lo que se lee: su primera página, dibujada.
+pub fn can_thumb(ext: &str) -> bool {
+    can_picture(ext) || crate::can_read(ext)
 }
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -63,7 +71,9 @@ pub(crate) fn picture(path: &Path, ext: &str, r: PictureRequest) -> Res<Picture>
     let (img, pages) = match ext {
         "pdf" => pdf(crate::read_all(path)?, r.page, px)?,
         "heic" | "heif" => (heif(&crate::read_all(path)?, px)?, 1),
+        e if slides::is_slides(e) => slides::draw(path, r.page, px).map_err(why)?,
         e if iurefiles_media::is_video(e) => (video(path, px)?, 1),
+        e if can_thumb(e) && !can_picture(e) => (thumb::draw(path, e, px).map_err(why)?, 1),
         _ => (bitmap(crate::read_all(path)?)?, 1),
     };
     let img = flatten(&shrink(img, px, r.jpeg));
@@ -76,6 +86,20 @@ pub(crate) fn picture(path: &Path, ext: &str, r: PictureRequest) -> Res<Picture>
     Ok(Picture { data, pages })
 }
 
+fn why(e: ExtractError) -> String {
+    match e {
+        ExtractError::Protected => "pide contraseña".into(),
+        ExtractError::Other(e) => e,
+    }
+}
+
+/// Una foto de dentro de un documento, reducida.
+pub(crate) fn small_jpeg(bytes: Vec<u8>, px: u32) -> Res<Vec<u8>> {
+    let mut data = Vec::new();
+    flatten(&shrink(bitmap(bytes)?, px, false)).write_with_encoder(JpegEncoder::new_with_quality(&mut data, 85))?;
+    Ok(data)
+}
+
 /// Un cuadro del video. Solo se lee ese pedazo del archivo, mida lo que mida.
 fn video(path: &Path, px: u32) -> Res<DynamicImage> {
     let p = iurefiles_media::still(path, px)?;
@@ -83,7 +107,7 @@ fn video(path: &Path, px: u32) -> Res<DynamicImage> {
     Ok(DynamicImage::ImageRgba8(img.ok_or("cuadro incompleto")?))
 }
 
-fn bitmap(bytes: Vec<u8>) -> Res<DynamicImage> {
+pub(crate) fn bitmap(bytes: Vec<u8>) -> Res<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_ALLOC);

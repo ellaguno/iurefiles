@@ -1,7 +1,8 @@
 # IureFiles
 
 Recorre tus carpetas, mira y reproduce lo que hay en ellas, y encuentra cualquier archivo por nombre, tipo,
-fecha o contenido, **sin moverlo ni modificarlo**. Todo ocurre en tu equipo: ni el texto ni los nombres salen de él.
+fecha o contenido. También los ordena: crear carpetas, renombrar, copiar, mover y enviar a la papelera, **solo
+cuando lo pides y con deshacer**. Todo ocurre en tu equipo: ni el texto ni los nombres salen de él.
 
 > **Fase 1.** Ya tiene ventana y el índice se guarda cifrado, pero es una versión temprana. Linux primero.
 
@@ -28,6 +29,17 @@ comandos con sus atajos.
 
 Al entrar a una carpeta se ve su contenido, y lo que se escribe se busca dentro de ella. Alt con las flechas
 va atrás, adelante y arriba; Ctrl+H muestra lo oculto.
+
+| Tecla | Qué hace |
+|---|---|
+| Ctrl+Mayús+N | Carpeta nueva |
+| F2 | Renombrar |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copiar, cortar y pegar, también con otras aplicaciones |
+| Supr | Enviar a la papelera; nada se borra |
+| Ctrl+Z | Deshacer |
+| Ctrl o Mayús con clic, Ctrl+A | Elegir varios |
+
+Si ya hay algo con ese nombre, pregunta. Lo que se reemplaza va a la papelera.
 
 ## Aspecto
 
@@ -69,6 +81,7 @@ de red y los archivos que solo están en la nube se indexan por nombre, sin desc
 | `media` | Reproduce audio y video, también en procesos separados |
 | `crypt` | Cifrado del índice |
 | `store` | Índice (redb y tantivy) y búsqueda |
+| `ops` | Lo único que cambia archivos: carpeta nueva, renombrar, copiar, mover, papelera y deshacer |
 | `engine` | Indexación continua, vigilancia, búsqueda y miniaturas en segundo plano |
 | `ui` | La ventana |
 | `iurefiles` | La aplicación |

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Context, RichText, TextureHandle, Ui, vec2};
 use iurefficient_ui::{Icon, icons, pick, segmented, theme};
-use iurefiles_engine::{Ask, Image, Row, Want, can_preview, can_read_now, can_view_now, is_indexed};
+use iurefiles_engine::{Ask, Image, Row, Want, can_preview, can_read_now, can_view_now};
 use iurefiles_extract::view::{View, ViewKind};
 use iurefiles_media::can_play;
 use iurefiles_model::{Kind, Status};
@@ -16,7 +16,7 @@ use crate::commands::Cmd;
 use crate::doc::{Doc, only_first};
 use crate::media::Media;
 use crate::thumbs::texture;
-use crate::{kinds, text};
+use crate::{details, kinds, text};
 
 /// Al recorrer la lista con las flechas no se pide la vista de cada archivo.
 const SETTLE: Duration = Duration::from_millis(120);
@@ -59,6 +59,8 @@ pub struct Preview {
     /// El archivo por su contenido, si se muestra así, y si ya se pidió.
     doc: Option<Doc>,
     asked_doc: bool,
+    /// Hoja a la vista de un libro.
+    sheet: usize,
     /// El usuario eligió la pestaña para este archivo.
     chose: bool,
     /// El usuario aceptó descargarlo de la red para verlo.
@@ -99,12 +101,12 @@ impl Preview {
         self.body = Some(Body { text: String::new(), blocks: blocks(&body, &marks), body, marks, cut: false });
     }
 
-    pub fn doc(&mut self, id: u64, view: Option<Box<View>>, failed: bool) {
+    pub fn doc(&mut self, id: u64, view: Option<Box<View>>, photos: Vec<Option<Image>>, failed: bool) {
         if self.file.is_none_or(|f| f.0 != id) {
             return;
         }
         match view {
-            Some(v) => self.doc = Some(Doc::new(v)),
+            Some(v) => self.doc = Some(Doc::new(v, photos)),
             None => {
                 self.asked_doc = failed;
                 self.error |= failed;
@@ -130,40 +132,33 @@ impl Preview {
         if !settled {
             ui.ctx().request_repaint_after(SETTLE);
         }
-        let cmd = self.header(ui, row, apps);
+        let there = local(row);
+        let ask = !row.dir
+            && row.rec.remote
+            && (can_play(&there.ext) || can_preview(&there) || can_read_now(&there) || can_view_now(&there));
+        let mut row = row.clone();
+        if ask && self.fetch {
+            row.rec = there;
+        }
+        let cmd = self.header(ui, &row, query, apps);
         if row.dir {
             return cmd;
         }
-        let mut row = row.clone();
-        if row.rec.remote && {
-            let r = local(&row);
-            can_play(&r.ext) || can_preview(&r) || can_read_now(&r) || can_view_now(&r)
-        } {
-            if !self.fetch {
-                let label = pick("Download to preview", "Descargar para verlo aquí");
-                self.fetch = ui.button(label).clicked();
-                return cmd;
-            }
-            row.rec = local(&row);
+        if ask && !self.fetch {
+            let label = pick("Download to preview", "Descargar para verlo aquí");
+            self.fetch = ui.button(label).clicked();
+            return cmd;
         }
         let row = &row;
         if can_play(&row.rec.ext) {
             self.media_ui(ui, row, core, settled, volume);
             return cmd;
         }
-        // Si el lector no pudo, queda el texto del índice.
-        if can_view_now(&row.rec) && !(self.error && row.rec.status == Status::Leido) {
+        if self.by_content(row) {
             self.doc_ui(ui, row, query, core, settled);
             return cmd;
         }
-        let (page, body) = (can_preview(&row.rec), row.rec.status == Status::Leido || can_read_now(&row.rec));
-        if page && body {
-            let mut i = usize::from(self.tab == Tab::Text);
-            if segmented(ui, &mut i, &[(0, pick("Page", "Página")), (1, pick("Text", "Texto"))]).changed() {
-                self.tab = if i == 1 { Tab::Text } else { Tab::Page };
-            }
-            ui.add_space(4.0);
-        }
+        let (page, body) = (can_preview(&row.rec), has_text(row));
         if page && (!body || self.tab == Tab::Page) {
             self.page_ui(ui, row, core, settled);
         } else if body {
@@ -172,39 +167,61 @@ impl Preview {
         cmd
     }
 
-    fn header(&self, ui: &mut Ui, row: &Row, apps: &mut Apps) -> Option<Cmd> {
+    /// ¿Se muestra por su contenido? Si el lector no pudo, queda el texto del índice.
+    fn by_content(&self, row: &Row) -> bool {
+        can_view_now(&row.rec) && !(self.error && row.rec.status == Status::Leido)
+    }
+
+    /// Cómo se llama la primera pestaña, si este archivo tiene dos.
+    fn tabs(&self, row: &Row) -> Option<&'static str> {
+        if row.dir || can_play(&row.rec.ext) {
+            return None;
+        }
+        if !self.by_content(row) {
+            return (can_preview(&row.rec) && has_text(row)).then(|| pick("Page", "Página"));
+        }
+        let d = self.doc.as_ref()?;
+        let text = has_text(row) || !d.view.text.is_empty();
+        match d.view.kind {
+            ViewKind::Markdown | ViewKind::Documento if text => Some(pick("Formatted", "Con formato")),
+            ViewKind::Hoja if text => Some(pick("Table", "Tabla")),
+            _ => None,
+        }
+    }
+
+    /// ¿Va el texto? Lo buscado se resalta en él: ahí se empieza si se llegó buscando.
+    fn on_text(&self, row: &Row, query: &str) -> bool {
+        if self.chose || !self.by_content(row) { self.tab == Tab::Text } else { !query.trim().is_empty() }
+    }
+
+    fn header(&mut self, ui: &mut Ui, row: &Row, query: &str, apps: &mut Apps) -> Option<Cmd> {
         let c = theme::colors(ui);
         let mut cmd = None;
         let name = row.name();
         ui.add(egui::Label::new(RichText::new(name).font(theme::semibold_font(ui.ctx(), 15.0))).wrap());
-        let date = text::full_date(row.rec.mtime);
-        let facts = if row.dir {
-            format!("{} · {date}", pick("Folder", "Carpeta"))
-        } else {
-            let what = match (&self.doc, row.rec.size) {
-                (Some(d), _) => d.facts(),
-                (None, 0) => pick("Empty file", "Archivo vacío").into(),
-                _ => text::file_label(&row.rec),
-            };
-            format!("{what} · {} · {date}", text::size(row.rec.size))
-        };
+        let facts = details::facts(row, self.doc.as_ref().map(Doc::facts));
         ui.label(RichText::new(facts).font(theme::small_font(ui.ctx())).color(c.text_muted));
         let path = RichText::new(text::short_path(&row.path)).font(theme::small_font(ui.ctx())).color(c.text_muted);
         ui.add(egui::Label::new(path).wrap().selectable(true));
-        let known = is_indexed(&row.rec) || row.rec.remote && !row.dir;
-        if let Some(why) = text::why_no_text(&row.rec).filter(|_| known) {
+        if let Some(why) = details::why(row) {
             ui.label(RichText::new(why).font(theme::small_font(ui.ctx())).color(c.text_muted).italics());
         }
         if !row.dir {
             self.app_ui(ui, row, apps);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button(Cmd::Open.label()).clicked() {
                 cmd = Some(Cmd::Open);
             }
             for x in [Cmd::Reveal, Cmd::CopyPath] {
                 if icons::icon_button(ui, x.icon(), x.label(), true).clicked() {
                     cmd = Some(x);
+                }
+            }
+            if let Some(first) = self.tabs(row) {
+                let mut i = usize::from(self.on_text(row, query));
+                if segmented(ui, &mut i, &[(0, first), (1, pick("Text", "Texto"))]).changed() {
+                    (self.tab, self.chose) = (if i == 1 { Tab::Text } else { Tab::Page }, true);
                 }
             }
         });
@@ -218,7 +235,10 @@ impl Preview {
             return;
         }
         let known = matches!(row.rec.kind, Kind::Texto | Kind::Codigo);
-        let text = self.doc.as_ref().map_or(known, |d| d.view.kind != ViewKind::Binario);
+        let text = self
+            .doc
+            .as_ref()
+            .map_or(known, |d| matches!(d.view.kind, ViewKind::Texto | ViewKind::Codigo | ViewKind::Markdown));
         // Lo que se va a mirar por su contenido espera a saber qué es.
         let waiting = !known && self.doc.is_none() && !self.error && can_view_now(&row.rec);
         let Some(app) = (!waiting).then(|| apps.of(ui.ctx(), row.name(), &row.rec.ext, text)).flatten() else {
@@ -266,19 +286,11 @@ impl Preview {
                 }
             }
             ViewKind::Texto => self.text_ui(ui, row, query, core, settled),
-            ViewKind::Markdown => {
-                // Lo buscado se resalta en el texto; ahí se empieza si se llegó buscando.
-                let first = if query.trim().is_empty() { 0 } else { 1 };
-                let mut i = if self.chose { usize::from(self.tab == Tab::Text) } else { first };
-                let tabs = [(0, pick("Formatted", "Con formato")), (1, pick("Text", "Texto"))];
-                if segmented(ui, &mut i, &tabs).changed() {
-                    (self.tab, self.chose) = (if i == 1 { Tab::Text } else { Tab::Page }, true);
-                }
-                ui.add_space(6.0);
-                if i == 1 {
+            ViewKind::Markdown | ViewKind::Documento | ViewKind::Hoja => {
+                if self.tabs(row).is_some() && self.on_text(row, query) {
                     self.text_ui(ui, row, query, core, settled);
                 } else if let Some(d) = &mut self.doc {
-                    d.markdown(ui);
+                    if kind == ViewKind::Hoja { d.sheets(ui, &mut self.sheet) } else { d.markdown(ui) }
                 }
             }
             ViewKind::Codigo => {
@@ -377,7 +389,10 @@ impl Preview {
                         let k = (ui.available_width() / s.x).min(1.0);
                         let tint = if same { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(120) };
                         ui.vertical_centered(|ui| {
-                            ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), s * k)).tint(tint))
+                            let r = ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), s * k)).tint(tint));
+                            // Una página blanca sobre un panel blanco no se distingue.
+                            let line = egui::Stroke::new(1.0, theme::colors(ui).separator);
+                            ui.painter().rect_stroke(r.rect, 0.0, line, egui::StrokeKind::Inside);
                         });
                     },
                 );
@@ -394,7 +409,7 @@ impl Preview {
     fn text_ui(&mut self, ui: &mut Ui, row: &Row, query: &str, core: &Core, settled: bool) {
         if settled && self.asked_body.as_deref() != Some(query) {
             self.asked_body = Some(query.into());
-            if let Some(d) = self.doc.as_ref().filter(|_| row.rec.status != Status::Leido) {
+            if let Some(d) = self.doc.as_ref().filter(|d| row.rec.status != Status::Leido && !d.view.text.is_empty()) {
                 let (body, marks) = (d.view.text.clone(), Marks::new());
                 self.body =
                     Some(Body { text: String::new(), blocks: blocks(&body, &marks), body, marks, cut: d.view.cut });
@@ -490,6 +505,10 @@ fn same_marks(b: &Body, shown: &str) -> Marks {
         out.push(from..to);
     }
     out
+}
+
+fn has_text(row: &Row) -> bool {
+    row.rec.status == Status::Leido || can_read_now(&row.rec)
 }
 
 /// Los datos del archivo como si ya no hiciera falta descargarlo.

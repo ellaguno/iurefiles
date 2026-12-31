@@ -3,14 +3,15 @@
 //! archivo malicioso.
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
 use iurefficient_ui::theme::{self, blend};
 use iurefficient_ui::tokens::Palette;
 use iurefficient_ui::{Icon, icons, pick};
-use iurefiles_extract::view::{Block, BlockKind, Span, View, ViewKind, class, style};
+use iurefiles_engine::Image;
+use iurefiles_extract::view::{Block, BlockKind, Cell, Sheet, Span, View, ViewKind, cell, class, letters, style};
 use iurefiles_store::Marks;
 
-use crate::kinds;
+use crate::{kinds, thumbs};
 
 /// Letras de un renglón que se dibujan: un JSON sin saltos es uno solo de medio millón.
 const MAX_ROW: usize = 2_000;
@@ -27,10 +28,20 @@ pub struct Doc {
     /// Alto de cada bloque del Markdown con este ancho.
     heights: Vec<Option<f32>>,
     width: f32,
+    /// Las imágenes del documento. Suben a la memoria de video al verse.
+    photos: Vec<Photo>,
+    /// Dónde empieza cada columna de la hoja `.0`, en letras.
+    columns: (usize, Vec<f32>),
+}
+
+enum Photo {
+    Waiting(Image),
+    Ready(TextureHandle),
+    None,
 }
 
 impl Doc {
-    pub fn new(view: Box<View>) -> Self {
+    pub fn new(view: Box<View>, photos: Vec<Option<Image>>) -> Self {
         let (mut lines, mut widest, mut at) = (Vec::new(), 0, 0);
         for l in view.text.split_inclusive('\n') {
             let end = at + l.trim_end_matches('\n').len();
@@ -40,7 +51,16 @@ impl Doc {
             at += l.len();
         }
         let heights = vec![None; view.blocks.len()];
-        Self { view, lines, widest: widest.min(MAX_ROW), heights, width: 0.0 }
+        let photos = photos.into_iter().map(|p| p.map_or(Photo::None, Photo::Waiting)).collect();
+        Self {
+            view,
+            lines,
+            widest: widest.min(MAX_ROW),
+            heights,
+            width: 0.0,
+            photos,
+            columns: (usize::MAX, Vec::new()),
+        }
     }
 
     /// «Rust · 120 líneas · UTF-8».
@@ -49,6 +69,19 @@ impl Doc {
         if v.kind == ViewKind::Binario {
             let what = v.format.as_deref().map(|f| format!(" · {}", format_label(f))).unwrap_or_default();
             return format!("{}{what}", pick("Binary", "Binario"));
+        }
+        if v.kind == ViewKind::Documento {
+            return "Word".into();
+        }
+        if v.kind == ViewKind::Hoja {
+            // El CSV trae además su texto.
+            let Some(s) = v.sheets.first().filter(|_| v.sheets.len() == 1) else {
+                return format!("Excel · {} {}", v.sheets.len(), pick("sheets", "hojas"));
+            };
+            let name = if v.text.is_empty() { "Excel" } else { "CSV" };
+            let more = if s.cut { pick("more than ", "más de ") } else { "" };
+            let n = crate::text::count(s.rows.len() as u64);
+            return format!("{name} · {more}{n} {}", pick("rows", "renglones"));
         }
         let name = match (v.kind, &v.language) {
             (ViewKind::Markdown, _) => "Markdown",
@@ -134,7 +167,11 @@ impl Doc {
                 let next = self.view.blocks.get(i + 1);
                 let r = ui.push_id(i, |ui| {
                     ui.set_width(width);
-                    block(ui, b, next, i == 0, &c);
+                    let photo = match b.kind {
+                        BlockKind::Imagen(i, _) => self.photos.get_mut(usize::from(i)).and_then(|p| p.get(ui.ctx())),
+                        _ => None,
+                    };
+                    block(ui, b, next, i == 0, photo, &c);
                 });
                 if let Some(h) = self.heights.get_mut(i) {
                     *h = Some(r.response.rect.height());
@@ -145,6 +182,43 @@ impl Doc {
                 ui.label(RichText::new(only_first()).color(c.text_muted).italics());
             }
         });
+    }
+
+    /// La hoja elegida y, si hay varias, sus pestañas abajo, como en Excel.
+    pub fn sheets(&mut self, ui: &mut Ui, at: &mut usize) {
+        let many = self.view.sheets.len() > 1;
+        let c = theme::colors(ui);
+        if many {
+            egui::Panel::bottom("hojas").show_separator_line(false).show(ui, |ui| {
+                ui.add_space(4.0);
+                egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (i, s) in self.view.sheets.iter().enumerate() {
+                            if ui.selectable_label(i == *at, &s.name).clicked() {
+                                *at = i;
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        let Some(s) = self.view.sheets.get(*at) else { return };
+        if s.rows.is_empty() {
+            ui.label(RichText::new(pick("This sheet has no data.", "Esta hoja no tiene datos.")).color(c.text_muted));
+            return;
+        }
+        if s.cut {
+            ui.label(RichText::new(only_first()).color(c.text_muted).italics());
+        }
+        if self.columns.0 != *at {
+            let mut x = 0.0f32;
+            let each = s.widths.iter().map(|w| {
+                x += if *w > 0.0 { w.clamp(1.0, 80.0) + 1.5 } else { 0.0 };
+                x
+            });
+            self.columns = (*at, std::iter::once(0.0).chain(each).collect());
+        }
+        grid(ui, s, &self.columns.1, *at, &c);
     }
 
     /// El aviso de un binario, en lugar de su contenido.
@@ -273,6 +347,7 @@ fn prose(ui: &Ui, text: &str, spans: &[Span], size: f32, heading: bool, c: &Pale
         TextFormat {
             italics: on(style::ITALIC),
             background: if on(style::CODE) { blend(c.surface, c.hover) } else { Color32::TRANSPARENT },
+            underline: if on(style::UNDER) { Stroke::new(1.0, ink) } else { Stroke::NONE },
             strikethrough: if on(style::STRIKE) { Stroke::new(1.0, ink) } else { Stroke::NONE },
             line_height: Some(size * if heading { 1.25 } else { 1.5 }),
             ..TextFormat::simple(font, ink)
@@ -281,7 +356,7 @@ fn prose(ui: &Ui, text: &str, spans: &[Span], size: f32, heading: bool, c: &Pale
     job
 }
 
-fn block(ui: &mut Ui, b: &Block, next: Option<&Block>, first: bool, c: &Palette) {
+fn block(ui: &mut Ui, b: &Block, next: Option<&Block>, first: bool, photo: Option<TextureHandle>, c: &Palette) {
     let size = theme::density(ui.ctx()).body_size() + 0.5;
     let width = ui.available_width();
     let start = ui.cursor().min;
@@ -303,7 +378,7 @@ fn block(ui: &mut Ui, b: &Block, next: Option<&Block>, first: bool, c: &Palette)
                         3 => 1.15,
                         _ => 1.0,
                     };
-                    ui.add(egui::Label::new(prose(ui, &b.text, &b.spans, size * k, true, c)).wrap());
+                    words(ui, prose(ui, &b.text, &b.spans, size * k, true, c), b.align);
                     if n <= 2 {
                         ui.add_space(4.0);
                         rule(ui, c);
@@ -315,12 +390,29 @@ fn block(ui: &mut Ui, b: &Block, next: Option<&Block>, first: bool, c: &Palette)
                         let ink = if b.mark == "•" { c.accent } else { c.text_muted };
                         ui.painter().text(at, Align2::RIGHT_TOP, &b.mark, FontId::proportional(size), ink);
                     }
-                    ui.add(egui::Label::new(prose(ui, &b.text, &b.spans, size, false, c)).wrap());
+                    words(ui, prose(ui, &b.text, &b.spans, size, false, c), b.align);
                 }
                 BlockKind::Codigo => code_block(ui, b, c),
                 BlockKind::Regla => {
                     ui.add_space(6.0);
                     rule(ui, c);
+                }
+                BlockKind::Imagen(_, wide) => {
+                    let Some(t) = photo else {
+                        let none = pick("Image that cannot be shown", "Imagen que no se puede mostrar");
+                        ui.label(RichText::new(none).color(c.text_muted).italics());
+                        return;
+                    };
+                    let s = t.size_vec2();
+                    // Un punto de Word es un poco más que uno de la pantalla.
+                    let want = if wide == 0 { s.x } else { f32::from(wide) * 1.25 };
+                    let w = want.min(ui.available_width()).max(1.0);
+                    ui.with_layout(side(b.align), |ui| {
+                        ui.add(egui::Image::new(egui::load::SizedTexture::new(
+                            t.id(),
+                            vec2(w, w * s.y / s.x.max(1.0)),
+                        )));
+                    });
                 }
                 BlockKind::Tabla(cols) => table(ui, b, usize::from(cols.max(1)), size, c),
             }
@@ -333,6 +425,32 @@ fn block(ui: &mut Ui, b: &Block, next: Option<&Block>, first: bool, c: &Palette)
         let end = ui.cursor().min.y - if next.is_some_and(|n| n.quote) { 0.0 } else { 10.0 };
         let bar = Rect::from_min_max(start, pos2(start.x + 3.0, end));
         ui.painter().rect_filled(bar, 1.5, blend(c.surface, c.accent.gamma_multiply(0.6)));
+    }
+}
+
+impl Photo {
+    fn get(&mut self, ctx: &egui::Context) -> Option<TextureHandle> {
+        if let Photo::Waiting(i) = self {
+            *self = Photo::Ready(thumbs::texture(ctx, "imagen", i));
+        }
+        if let Photo::Ready(t) = self { Some(t.clone()) } else { None }
+    }
+}
+
+fn side(align: u8) -> egui::Layout {
+    egui::Layout::top_down(match align {
+        1 => egui::Align::Center,
+        2 => egui::Align::Max,
+        _ => egui::Align::Min,
+    })
+}
+
+fn words(ui: &mut Ui, job: LayoutJob, align: u8) {
+    let label = egui::Label::new(job).wrap();
+    if align == 0 {
+        ui.add(label);
+    } else {
+        ui.with_layout(side(align), |ui| ui.add(label));
     }
 }
 
@@ -388,6 +506,143 @@ fn table(ui: &mut Ui, b: &Block, cols: usize, size: f32, c: &Palette) {
     });
 }
 
+/// La cuadrícula: solo dibuja lo que se ve, con sus letras y números siempre a la vista.
+fn grid(ui: &mut Ui, s: &Sheet, columns: &[f32], id: usize, c: &Palette) {
+    let d = theme::density(ui.ctx());
+    let (font, strong) =
+        (theme::tabular_font(ui.ctx(), d.small_size()), theme::semibold_font(ui.ctx(), d.small_size()));
+    let unit = ui.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.0);
+    let row_h = (d.small_size() * 1.75).round();
+    let gutter = s.rows.len().max(100).to_string().len() as f32 * unit + 12.0;
+    let x_of = |i: usize| columns.get(i).copied().unwrap_or(0.0) * unit;
+    let cols = columns.len().saturating_sub(1);
+    let size = vec2(gutter + x_of(cols), row_h * (s.rows.len() + 1) as f32);
+    let line = Stroke::new(1.0, c.separator);
+    egui::ScrollArea::both().auto_shrink([false, false]).id_salt(("hoja", id)).show_viewport(ui, |ui, view| {
+        ui.set_min_size(size);
+        let origin = ui.max_rect().min;
+        let clip = ui.clip_rect();
+        let (left, top) = (origin.x + view.min.x, origin.y + view.min.y);
+        let first = ((view.min.y / row_h).floor().max(0.0) as usize).min(s.rows.len());
+        let last = ((view.max.y / row_h).ceil().max(0.0) as usize).min(s.rows.len());
+        let from = columns.partition_point(|x| x * unit + gutter < view.min.x + gutter).saturating_sub(1);
+        let to = (columns.partition_point(|x| x * unit + gutter < view.max.x) + 1).min(cols);
+        let inside = Rect::from_min_max(pos2(left + gutter, top + row_h), clip.max);
+        let p = ui.painter().with_clip_rect(inside.intersect(clip));
+        let y_of = |i: usize| origin.y + row_h * (i + 1) as f32;
+        let place = |i: usize, j: usize| {
+            Rect::from_min_max(
+                pos2(origin.x + gutter + x_of(j), y_of(i)),
+                pos2(origin.x + gutter + x_of(j + 1), y_of(i) + row_h),
+            )
+        };
+        let right = origin.x + size.x;
+        for i in first..last {
+            p.hline(origin.x..=right, y_of(i) + row_h, line);
+        }
+        for j in from..to {
+            p.vline(origin.x + gutter + x_of(j + 1), clip.y_range(), line);
+        }
+        let mut tip = None;
+        let pointer = ui.ctx().pointer_hover_pos().filter(|p| inside.contains(*p));
+        for i in first..last {
+            let Some(row) = s.rows.get(i) else { break };
+            for (j, cell) in row.iter().enumerate().take(to).skip(from) {
+                if let Some([r, g, b]) = cell.fill {
+                    p.rect_filled(place(i, j), 0.0, Color32::from_rgb(r, g, b));
+                }
+            }
+            // Un texto de más a la izquierda puede llegar hasta aquí.
+            for (j, cell) in row.iter().enumerate().take(to).skip(from.saturating_sub(12)) {
+                let r = place(i, j);
+                if cell.text.is_empty() || r.width() < 1.0 {
+                    continue;
+                }
+                let cut = grid_cell(&p, cell, row, j, r, &|n| place(i, n).right(), cols, (&font, &strong), c);
+                if cut && pointer.is_some_and(|p| r.contains(p)) {
+                    tip = Some((r, &cell.text));
+                }
+            }
+        }
+        // Encima, los encabezados.
+        let head = blend(c.surface, c.hover);
+        let p = ui.painter();
+        p.rect_filled(Rect::from_min_size(pos2(left, top), vec2(view.width(), row_h)), 0.0, head);
+        p.rect_filled(Rect::from_min_size(pos2(left, top), vec2(gutter, view.height())), 0.0, head);
+        let heads = p.with_clip_rect(Rect::from_min_max(pos2(left + gutter, clip.top()), clip.max).intersect(clip));
+        for j in from..to {
+            let r = place(0, j);
+            if r.width() > 1.0 {
+                let at = pos2(r.center().x, top + row_h / 2.0);
+                heads.text(at, Align2::CENTER_CENTER, letters(j), font.clone(), c.text_muted);
+                heads.vline(r.right(), top..=top + row_h, line);
+            }
+        }
+        let numbers = p.with_clip_rect(Rect::from_min_max(pos2(clip.left(), top + row_h), clip.max).intersect(clip));
+        for i in first..last {
+            let at = pos2(left + gutter - 6.0, y_of(i) + row_h / 2.0);
+            numbers.text(at, Align2::RIGHT_CENTER, i + 1, font.clone(), c.text_muted);
+        }
+        p.hline(left..=left + view.width(), top + row_h, line);
+        p.vline(left + gutter, top..=top + view.height(), line);
+        if let Some((r, text)) = tip {
+            ui.interact(r, ui.scope_id().with(("celda", r.min.x.to_bits(), r.min.y.to_bits())), Sense::hover())
+                .on_hover_text(text);
+        }
+    });
+}
+
+/// Dibuja una celda. Devuelve si no cupo entera.
+#[expect(clippy::too_many_arguments)]
+fn grid_cell(
+    p: &egui::Painter,
+    cell: &Cell,
+    row: &[Cell],
+    j: usize,
+    r: Rect,
+    right: &dyn Fn(usize) -> f32,
+    cols: usize,
+    (font, strong): (&FontId, &FontId),
+    c: &Palette,
+) -> bool {
+    let on = |bit| cell.style & bit != 0;
+    // Sobre un relleno propio, la letra es negra o blanca según lo oscuro que sea.
+    let ink = cell.fill.map_or(c.text, |[r, g, b]| {
+        let light = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+        if light < 140.0 { Color32::WHITE } else { Color32::from_rgb(0x1c, 0x1f, 0x26) }
+    });
+    let line = cell.text.lines().next().unwrap_or_default();
+    let font = if on(cell::BOLD) { strong } else { font };
+    let g = p.layout_no_wrap(line.into(), font.clone(), ink);
+    let w = g.size().x + 8.0;
+    let mut area = r;
+    if w > r.width() && !on(cell::RIGHT) && !on(cell::CENTER) {
+        // Sigue sobre las celdas vacías de la derecha, como en Excel.
+        let free = (j + 1..cols).take_while(|n| row.get(*n).is_none_or(|c| c.text.is_empty()));
+        for n in free {
+            area.max.x = right(n);
+            if area.width() >= w {
+                break;
+            }
+        }
+    }
+    let p = p.with_clip_rect(area.intersect(p.clip_rect()));
+    if area.width() > r.width() {
+        // Tapa las rayas por las que pasa.
+        let over = Rect::from_min_max(pos2(r.right() - 1.0, r.top() + 1.0), pos2(r.left() + w, r.bottom() - 1.0));
+        p.rect_filled(over, 0.0, cell.fill.map_or(c.surface, |[r, g, b]| Color32::from_rgb(r, g, b)));
+    }
+    let x = if on(cell::RIGHT) {
+        r.right() - 4.0 - g.size().x
+    } else if on(cell::CENTER) {
+        r.center().x - g.size().x / 2.0
+    } else {
+        r.left() + 4.0
+    };
+    p.galley(pos2(x.max(r.left() + 2.0), r.center().y - g.size().y / 2.0), g, ink);
+    w > area.width() + 1.0 || cell.text.lines().nth(1).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,7 +664,10 @@ mod tests {
 
     #[test]
     fn renglones() {
-        let d = Doc::new(Box::new(View { text: "a\n\tbb\n".into(), encoding: "UTF-8".into(), ..View::default() }));
+        let d = Doc::new(
+            Box::new(View { text: "a\n\tbb\n".into(), encoding: "UTF-8".into(), ..View::default() }),
+            Vec::new(),
+        );
         assert_eq!((d.lines.as_slice(), d.widest), (&[(0, 1), (2, 5)][..], 7));
         iurefficient_ui::lang::set_lang(iurefficient_ui::Lang::Es);
         assert_eq!(d.facts(), "Texto · 2 líneas · UTF-8");

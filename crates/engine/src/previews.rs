@@ -67,6 +67,8 @@ pub struct Ready {
     pub text: String,
     /// Lo que se pidió con [`Want::View`].
     pub view: Option<Box<View>>,
+    /// Sus imágenes, listas para dibujar.
+    pub photos: Vec<Option<Image>>,
 }
 
 /// ¿Se puede enseñar el texto de este archivo sin indexarlo?
@@ -77,6 +79,11 @@ pub fn can_read_now(rec: &FileRecord) -> bool {
 /// ¿Se muestra por su contenido (texto, código, configuración o lo que resulte ser)?
 pub fn can_view_now(rec: &FileRecord) -> bool {
     !rec.remote && rec.size > 0 && can_view(&rec.ext) && !can_picture(&rec.ext)
+}
+
+/// ¿Tiene miniatura? También lo que se lee: el principio de su texto, dibujado.
+pub fn can_thumb(rec: &FileRecord) -> bool {
+    can_preview(rec) || !rec.remote && rec.size > 0 && rec.size <= MAX_FILE && can_read(&rec.ext)
 }
 
 /// ¿Vale la pena pedir la imagen de este archivo?
@@ -135,7 +142,15 @@ impl Previews {
         };
         if let Some(j) = dropped {
             let (text, view) = (String::new(), None);
-            let _ = self.tx.send(Ready { id: j.id, mtime: j.mtime, want: j.want, image: Ok(None), text, view });
+            let _ = self.tx.send(Ready {
+                id: j.id,
+                mtime: j.mtime,
+                want: j.want,
+                image: Ok(None),
+                text,
+                view,
+                photos: Vec::new(),
+            });
         }
         self.queue.1.notify_all();
     }
@@ -177,9 +192,13 @@ fn serve(
             g.quit || (pages && g.page.is_some())
         };
         let (mut text, mut view) = (String::new(), None);
+        let mut photos = Vec::new();
         let image = match j.want {
             Want::View => pictures.view(&j.path, &j.ext, &halt).map(|v| {
-                view = v.map(Box::new);
+                view = v.map(|mut v| {
+                    photos = std::mem::take(&mut v.images).iter().map(|p| decode(&p.0, 1).ok()).collect();
+                    Box::new(v)
+                });
                 None
             }),
             Want::Text => pictures.text(&j.path, &j.ext, &halt).map(|t| {
@@ -191,7 +210,7 @@ fn serve(
                 .get(&j.path, &j.ext, PictureRequest { page, px, jpeg: false }, &halt)
                 .and_then(|p| p.map(|p| decode(&p.data, p.pages)).transpose()),
         };
-        if tx.send(Ready { id: j.id, mtime: j.mtime, want: j.want, image, text, view }).is_err() {
+        if tx.send(Ready { id: j.id, mtime: j.mtime, want: j.want, image, text, view, photos }).is_err() {
             return;
         }
         wake();

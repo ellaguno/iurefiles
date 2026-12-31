@@ -12,6 +12,14 @@ pub enum Cmd {
     OnlyThisFolder,
     GoToFolder,
     IndexHere,
+    NewFolder,
+    Rename,
+    Copy,
+    Cut,
+    Paste,
+    Trash,
+    Undo,
+    SelectAll,
     Back,
     Forward,
     Up,
@@ -21,19 +29,30 @@ pub enum Cmd {
     TogglePause,
     ViewList,
     ViewGrid,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     TogglePreview,
     ClearFilters,
     Settings,
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 18] = [
+    pub const ALL: [Cmd; 29] = [
         Cmd::Open,
         Cmd::Reveal,
         Cmd::CopyPath,
         Cmd::OnlyThisFolder,
         Cmd::GoToFolder,
         Cmd::IndexHere,
+        Cmd::NewFolder,
+        Cmd::Rename,
+        Cmd::Copy,
+        Cmd::Cut,
+        Cmd::Paste,
+        Cmd::Trash,
+        Cmd::Undo,
+        Cmd::SelectAll,
         Cmd::Back,
         Cmd::Forward,
         Cmd::Up,
@@ -43,6 +62,9 @@ impl Cmd {
         Cmd::TogglePause,
         Cmd::ViewList,
         Cmd::ViewGrid,
+        Cmd::ZoomIn,
+        Cmd::ZoomOut,
+        Cmd::ZoomReset,
         Cmd::TogglePreview,
         Cmd::ClearFilters,
         Cmd::Settings,
@@ -56,6 +78,14 @@ impl Cmd {
             Cmd::OnlyThisFolder => "search.this_folder",
             Cmd::GoToFolder => "file.go_to_folder",
             Cmd::IndexHere => "folder.index_here",
+            Cmd::NewFolder => "file.new_folder",
+            Cmd::Rename => "file.rename",
+            Cmd::Copy => "file.copy",
+            Cmd::Cut => "file.cut",
+            Cmd::Paste => "file.paste",
+            Cmd::Trash => "file.trash",
+            Cmd::Undo => "file.undo",
+            Cmd::SelectAll => "file.select_all",
             Cmd::Back => "go.back",
             Cmd::Forward => "go.forward",
             Cmd::Up => "go.up",
@@ -65,6 +95,9 @@ impl Cmd {
             Cmd::TogglePause => "index.pause",
             Cmd::ViewList => "view.list",
             Cmd::ViewGrid => "view.grid",
+            Cmd::ZoomIn => "view.zoom_in",
+            Cmd::ZoomOut => "view.zoom_out",
+            Cmd::ZoomReset => "view.zoom_reset",
             Cmd::TogglePreview => "view.preview",
             Cmd::ClearFilters => "search.clear",
             Cmd::Settings => "app.settings",
@@ -79,6 +112,14 @@ impl Cmd {
             Cmd::OnlyThisFolder => pick("Search only in its folder", "Buscar solo en su carpeta"),
             Cmd::GoToFolder => pick("Go to its folder", "Ir a su carpeta"),
             Cmd::IndexHere => pick("Add this folder to the index", "Agregar esta carpeta al índice"),
+            Cmd::NewFolder => pick("New folder…", "Carpeta nueva…"),
+            Cmd::Rename => pick("Rename…", "Renombrar…"),
+            Cmd::Copy => pick("Copy", "Copiar"),
+            Cmd::Cut => pick("Cut", "Cortar"),
+            Cmd::Paste => pick("Paste here", "Pegar aquí"),
+            Cmd::Trash => pick("Move to the trash", "Enviar a la papelera"),
+            Cmd::Undo => pick("Undo the last file change", "Deshacer lo último"),
+            Cmd::SelectAll => pick("Select all", "Seleccionar todo"),
             Cmd::Back => pick("Back", "Atrás"),
             Cmd::Forward => pick("Forward", "Adelante"),
             Cmd::Up => pick("Up one folder", "Subir una carpeta"),
@@ -88,6 +129,9 @@ impl Cmd {
             Cmd::TogglePause => pick("Pause or resume reading", "Pausar o continuar la lectura"),
             Cmd::ViewList => pick("View as list", "Ver como lista"),
             Cmd::ViewGrid => pick("View as thumbnails", "Ver como miniaturas"),
+            Cmd::ZoomIn => pick("Larger files", "Agrandar los archivos"),
+            Cmd::ZoomOut => pick("Smaller files", "Achicar los archivos"),
+            Cmd::ZoomReset => pick("Normal file size", "Tamaño normal de los archivos"),
             Cmd::TogglePreview => pick("Show or hide preview", "Mostrar u ocultar la vista previa"),
             Cmd::ClearFilters => pick("Clear search and filters", "Quitar búsqueda y filtros"),
             Cmd::Settings => pick("Settings", "Ajustes"),
@@ -100,6 +144,14 @@ impl Cmd {
             Cmd::Reveal | Cmd::GoToFolder => Icon::Folder,
             Cmd::OnlyThisFolder => Icon::Search,
             Cmd::IndexHere => Icon::Plus,
+            Cmd::NewFolder => Icon::New,
+            Cmd::Rename => Icon::Rename,
+            Cmd::Copy => Icon::Sheet,
+            Cmd::Cut => Icon::Split,
+            Cmd::Paste => Icon::Attachment,
+            Cmd::Trash => Icon::Trash,
+            Cmd::Undo => Icon::Undo,
+            Cmd::SelectAll => Icon::Check,
             Cmd::Back => Icon::ChevronLeft,
             Cmd::Forward => Icon::ChevronRight,
             Cmd::Up => Icon::ChevronUp,
@@ -109,7 +161,7 @@ impl Cmd {
             Cmd::Rescan => Icon::Sync,
             Cmd::TogglePause => Icon::Clock,
             Cmd::ViewList => Icon::List,
-            Cmd::ViewGrid => Icon::Board,
+            Cmd::ViewGrid | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => Icon::Board,
             Cmd::TogglePreview => Icon::Eye,
             Cmd::ClearFilters => Icon::Close,
             Cmd::Settings => Icon::Settings,
@@ -121,6 +173,14 @@ impl Cmd {
         Some(match self {
             Cmd::Reveal => KeyboardShortcut::new(ctrl, Key::Enter),
             Cmd::CopyPath => KeyboardShortcut::new(ctrl, Key::L),
+            Cmd::NewFolder => KeyboardShortcut::new(ctrl | Modifiers::SHIFT, Key::N),
+            Cmd::Rename => KeyboardShortcut::new(Modifiers::NONE, Key::F2),
+            Cmd::Copy => KeyboardShortcut::new(ctrl, Key::C),
+            Cmd::Cut => KeyboardShortcut::new(ctrl, Key::X),
+            Cmd::Paste => KeyboardShortcut::new(ctrl, Key::V),
+            Cmd::Trash => KeyboardShortcut::new(Modifiers::NONE, Key::Delete),
+            Cmd::Undo => KeyboardShortcut::new(ctrl, Key::Z),
+            Cmd::SelectAll => KeyboardShortcut::new(ctrl, Key::A),
             Cmd::Back => KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft),
             Cmd::Forward => KeyboardShortcut::new(Modifiers::ALT, Key::ArrowRight),
             Cmd::Up => KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp),
@@ -129,6 +189,9 @@ impl Cmd {
             Cmd::Rescan => KeyboardShortcut::new(Modifiers::NONE, Key::F5),
             Cmd::ViewList => KeyboardShortcut::new(ctrl, Key::Num1),
             Cmd::ViewGrid => KeyboardShortcut::new(ctrl, Key::Num2),
+            Cmd::ZoomIn => KeyboardShortcut::new(ctrl, Key::Plus),
+            Cmd::ZoomOut => KeyboardShortcut::new(ctrl, Key::Minus),
+            Cmd::ZoomReset => KeyboardShortcut::new(ctrl, Key::Num0),
             Cmd::TogglePreview => KeyboardShortcut::new(ctrl, Key::P),
             Cmd::Settings => KeyboardShortcut::new(ctrl, Key::Comma),
             _ => return None,
@@ -145,7 +208,23 @@ impl Cmd {
 
     /// ¿Necesita un archivo elegido?
     pub fn needs_file(self) -> bool {
-        matches!(self, Cmd::Open | Cmd::Reveal | Cmd::CopyPath | Cmd::OnlyThisFolder | Cmd::GoToFolder)
+        matches!(
+            self,
+            Cmd::Open
+                | Cmd::Reveal
+                | Cmd::CopyPath
+                | Cmd::OnlyThisFolder
+                | Cmd::GoToFolder
+                | Cmd::Rename
+                | Cmd::Copy
+                | Cmd::Cut
+                | Cmd::Trash
+        )
+    }
+
+    /// Mientras se escribe, esta tecla es del texto.
+    pub fn is_text_key(self) -> bool {
+        matches!(self, Cmd::Copy | Cmd::Cut | Cmd::Paste | Cmd::Trash | Cmd::Undo | Cmd::SelectAll)
     }
 
     pub fn from_id(id: &str) -> Option<Cmd> {
