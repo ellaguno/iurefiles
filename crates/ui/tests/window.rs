@@ -713,6 +713,8 @@ fn mapa_y_palabras_de_tipo() {
     h.key_press_modifiers(ctrl, Key::Num3);
     until(&mut h, "Mapa de tamaños", true);
     until(&mut h, "3 archivos · 40 KB", true);
+    // Aunque el mapa siga acomodándose, un clic cuenta.
+    h.ctx.all_styles_mut(|s| s.animation_time = 1.0);
     h.get_by_label("Por tipo").click();
     until(&mut h, "Video 40 KB", true);
     // El archivo grande ocupa casi todo: un clic en medio lo elige.

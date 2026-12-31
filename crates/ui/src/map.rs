@@ -228,7 +228,7 @@ impl Main {
         let place = |r: Rect| if t < 1.0 { grow.transform_rect(r) } else { r.translate(area.min.to_vec2()) };
 
         let mouse = ui.ctx().pointer_interact_pos().filter(|_| r.hovered() || r.clicked() || r.secondary_clicked());
-        let inside = |c: &&Cell| mouse.is_some_and(|m| t >= 1.0 && place(c.rect).contains(m));
+        let inside = |c: &&Cell| mouse.is_some_and(|m| place(c.rect).contains(m));
         // El de más adentro se dibuja al final.
         let at = m.cells.iter().rev().find(inside).or_else(|| m.layers.iter().map(|l| &l.cell).find(inside));
 
