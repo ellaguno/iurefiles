@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::apps::Apps;
 use crate::clip::Clip;
 use crate::commands::{self, Cmd};
+use crate::early::Early;
 use crate::map::MapView;
 use crate::organize::{Shelf, paint_dots};
 use crate::pane::{self, Rgb};
@@ -139,7 +140,8 @@ pub trait Host: Send + Sync {
 }
 
 enum State {
-    Opening(Receiver<Result<Core, Blocked>>),
+    /// Sin [`Early`] si es la primera vez: todavía no hay qué abrir.
+    Opening(Receiver<Result<Core, Blocked>>, Option<Box<Early>>),
     Blocked(Blocked),
     Ready(Box<Main>),
 }
@@ -193,13 +195,15 @@ impl FilesApp {
         work: impl FnOnce(&dyn Host, Wake) -> Result<Core, Blocked> + Send + 'static,
     ) -> State {
         let (tx, rx) = channel();
-        let (host, ctx) = (Arc::clone(&self.host), ctx.clone());
+        let (host, ctx2, ctx) = (Arc::clone(&self.host), ctx.clone(), ctx.clone());
         std::thread::spawn(move || {
             let c = ctx.clone();
             let _ = tx.send(work(&*host, Arc::new(move || c.request_repaint())));
             ctx.request_repaint();
         });
-        State::Opening(rx)
+        let early = Store::exists(&self.host.index_dir())
+            .then(|| Box::new(Early::new(&ctx2, Prefs::seen(&self.host.index_dir()), self.initial.clone())));
+        State::Opening(rx, early)
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
@@ -216,21 +220,31 @@ impl FilesApp {
             }
         };
         theme::refresh(&ctx);
-        if !matches!(state, State::Ready(_)) {
+        if !matches!(state, State::Ready(_) | State::Opening(_, Some(_))) {
             // Aunque no haya índice, la ventana se tiene que poder mover y cerrar.
             header::show(ui, self.chrome.as_ref(), None, |_| {}, |_| {});
         }
         self.state = Some(match state {
-            State::Opening(rx) => match rx.try_recv() {
+            State::Opening(rx, early) => match rx.try_recv() {
                 Ok(Ok(core)) => {
                     let text = std::mem::take(&mut self.initial);
-                    let m = Main::new(&ctx, core, self.host.index_dir(), text, self.chrome.clone());
+                    let text = early.as_ref().map_or(text, |e| e.text().to_string());
+                    let mut m = Main::new(&ctx, core, self.host.index_dir(), text, self.chrome.clone());
+                    if let Some(e) = early {
+                        e.hand_over(&mut m);
+                    }
                     ctx.request_repaint();
                     State::Ready(Box::new(m))
                 }
                 Ok(Err(b)) => State::Blocked(b),
                 Err(TryRecvError::Disconnected) => State::Blocked(Blocked::Other("se detuvo al abrir".into())),
                 Err(TryRecvError::Empty) => {
+                    if let Some(mut e) = early {
+                        e.ui(ui, self.chrome.as_ref());
+                        self.state = Some(State::Opening(rx, Some(e)));
+                        self.frame(ui);
+                        return;
+                    }
                     split::center(ui, PaneKind::Content, |ui| {
                         EmptyState::new(Icon::Lock, pick("Opening your index…", "Abriendo tu índice…"))
                             .body(pick(
@@ -239,7 +253,7 @@ impl FilesApp {
                             ))
                             .show(ui)
                     });
-                    State::Opening(rx)
+                    State::Opening(rx, None)
                 }
             },
             State::Blocked(b) => self.blocked(ui, b),
@@ -248,9 +262,16 @@ impl FilesApp {
                 if m.wipe { self.wipe(&ctx, Some(m.core)) } else { State::Ready(m) }
             }
         });
-        if let Some(c) = &self.chrome
-            && !matches!(&self.state, Some(State::Ready(m)) if m.prefs.native_frame)
-        {
+        self.frame(ui);
+    }
+
+    fn frame(&self, ui: &mut Ui) {
+        let native = match &self.state {
+            Some(State::Ready(m)) => m.prefs.native_frame,
+            Some(State::Opening(_, Some(e))) => e.native_frame(),
+            _ => false,
+        };
+        if let Some(c) = self.chrome.as_ref().filter(|_| !native) {
             window::frame(ui, c, egui::Id::unique("iurefiles-marco"));
         }
     }
@@ -345,6 +366,8 @@ pub struct Prefs {
     pub list_zoom: usize,
     pub grid_zoom: usize,
     pub map_by_kind: bool,
+    /// El mapa en capas, en lugar de mosaico.
+    pub map_layers: bool,
     pub preview: bool,
     /// Como la escribe [`FontChoice::key`].
     pub font: String,
@@ -373,6 +396,7 @@ impl Default for Prefs {
             list_zoom: 0,
             grid_zoom: GRID_ZOOM,
             map_by_kind: false,
+            map_layers: false,
             preview: true,
             font: FontChoice::Bundled.key(),
             text_pct: 100,
@@ -390,9 +414,20 @@ impl Default for Prefs {
     }
 }
 
+/// Una copia de cómo se ve la ventana, junto al índice, para dibujarla así antes de
+/// abrirlo. Solo lleva colores, letra y secciones; ninguna ruta.
+fn look_file(index_dir: &Path) -> PathBuf {
+    index_dir.join("apariencia.json")
+}
+
 impl Prefs {
+    /// Las de la última vez.
+    fn seen(index_dir: &Path) -> Option<Self> {
+        serde_json::from_str(&std::fs::read_to_string(look_file(index_dir)).ok()?).ok()
+    }
+
     /// `old`: lo que ya estaba puesto. Cambiar la letra cuesta; no se repite sin motivo.
-    fn apply(&self, ctx: &Context, old: Option<&Prefs>) {
+    pub(crate) fn apply(&self, ctx: &Context, old: Option<&Prefs>) {
         if old.is_none_or(|o| o.font != self.font || o.crisp != self.crisp) {
             fonts::set_crisp_text(ctx, self.crisp);
             fonts::install_choice(ctx, &FontChoice::from_key(&self.font));
@@ -502,7 +537,7 @@ pub(crate) struct Main {
     pub confirm: Option<Confirm>,
     settings: SettingsPage,
     pub wipe: bool,
-    focus_search: bool,
+    pub focus_search: bool,
     /// Comando para el próximo cuadro.
     pending: Option<Cmd>,
     menu_on_dir: bool,
@@ -510,7 +545,7 @@ pub(crate) struct Main {
     wheel: f32,
 }
 
-fn columns(look: bool) -> Vec<Column> {
+pub(crate) fn columns(look: bool) -> Vec<Column> {
     vec![
         Column::new("", 30.0).fixed().not_sortable(),
         Column::new(pick("Name", "Nombre"), 300.0).grow().min_width(160.0),
@@ -536,6 +571,11 @@ impl Main {
         prefs.apply(ctx, None);
         if prefs.native_frame && chrome.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+        }
+        if Prefs::seen(&index_dir).as_ref() != Some(&prefs)
+            && let Ok(t) = serde_json::to_string(&prefs)
+        {
+            let _ = std::fs::write(look_file(&index_dir), t);
         }
         Self {
             settings: SettingsPage::new(&core.engine.config()),
@@ -690,11 +730,13 @@ impl Main {
     fn save_prefs(&self) {
         let Ok(text) = serde_json::to_string(&self.prefs) else { return };
         let (last, store) = (Arc::clone(&self.to_save), Arc::clone(&self.core.store));
+        let look = look_file(&self.index_dir);
         *last.lock().unwrap_or_else(PoisonError::into_inner) = Some(text);
         std::thread::spawn(move || {
             // Con el candado puesto, para que la última elección sea la última que se escribe.
             let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(text) = last.take() {
+                let _ = std::fs::write(look, &text);
                 let _ = store.set_meta(PREFS, &text);
             }
         });
@@ -761,7 +803,7 @@ impl Main {
         }
     }
 
-    fn listed(&mut self, l: Listing) {
+    pub(crate) fn listed(&mut self, l: Listing) {
         let search = Search { sort: l.look.sort, ..Search::default() };
         let total = l.rows.len();
         let (look, took) = (Some(l.look), Duration::ZERO);
@@ -871,7 +913,7 @@ impl Main {
         self.looked = Some((want.clone(), generation, Instant::now()));
         let ctx = ctx.clone();
         let wake = Arc::new(move || ctx.request_repaint());
-        self.reading = Some(iurefiles_engine::list(Arc::clone(&self.core.store), want, wake));
+        self.reading = Some(iurefiles_engine::list(Some(Arc::clone(&self.core.store)), want, wake));
     }
 
     fn wanted(&self) -> Search {
@@ -1316,6 +1358,7 @@ impl Main {
         let c = theme::colors(ui);
         let small = |t: String| RichText::new(t).font(theme::small_font(ui.ctx())).color(c.text_muted);
         let left = match (s.phase, s.paused) {
+            _ if !s.ready => pick("Opening your index…", "Abriendo tu índice…").to_string(),
             (Phase::Purging, _) => pick("Deleting from the index…", "Borrando del índice…").to_string(),
             (_, Some(p)) if s.pending > 0 => {
                 let why = match p {
@@ -1380,7 +1423,9 @@ impl Main {
                 ui.label(RichText::new(format!("{} {e}", pick("Index error:", "Error del índice:"))).color(c.danger));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(total);
+                if s.ready {
+                    ui.label(total);
+                }
                 if let Some(t) = shown {
                     ui.separator();
                     ui.label(t).on_hover_text(pick("Matches and time", "Coincidencias y tiempo"));
@@ -1456,7 +1501,7 @@ impl Main {
             return;
         }
         if found.rows.is_empty() {
-            let reading = status.pending > 0 || status.phase == Phase::Scanning;
+            let reading = status.pending > 0 || status.phase == Phase::Scanning || !status.ready;
             let body = if reading {
                 pick(
                     "Files are still being read; it may show up later.",

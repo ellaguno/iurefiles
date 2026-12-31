@@ -117,7 +117,8 @@ impl Main {
 
             if self.section(ui, "carpetas", pick("Folders", "Carpetas")) {
                 let all = self.under.is_none() && self.repeated.is_none();
-                if side_row(ui, |p, r, i, a| icons::paint(p, r, Icon::Inbox, i, a), pick("All", "Todas"), s.files, all)
+                let files = s.ready.then_some(s.files);
+                if row(ui, &|p, r, i, a| icons::paint(p, r, Icon::Inbox, i, a), pick("All", "Todas"), files, all)
                     .clicked()
                 {
                     go = Some(None);
@@ -126,7 +127,7 @@ impl Main {
                     let note = text::source_note(src);
                     let icon = if note.is_some() { Icon::Warning } else { Icon::Folder };
                     let paint = |p: &_, r, i, a| icons::paint(p, r, icon, i, a);
-                    let r = side_row(ui, paint, &folder_name(&src.path), src.files, on(&src.path));
+                    let r = row(ui, &paint, &folder_name(&src.path), s.ready.then_some(src.files), on(&src.path));
                     if r.clicked() {
                         go = Some(Some(src.path.clone()));
                     }
@@ -236,25 +237,7 @@ impl Main {
     /// El título de una sección, que la pliega. Devuelve si está abierta.
     pub(crate) fn section(&mut self, ui: &mut Ui, id: &str, name: &str) -> bool {
         let open = !self.prefs.collapsed.iter().any(|c| c == id);
-        let c = pane::colors(ui);
-        if ui.cursor().top() > ui.max_rect().top() + 1.0 {
-            ui.add_space(10.0);
-        }
-        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), egui::Sense::click());
-        let p = ui.painter();
-        if r.hovered() {
-            p.rect_filled(rect, 5.0, c.hover);
-        }
-        if r.has_focus() {
-            p.rect_stroke(rect, 5.0, egui::Stroke::new(2.0, c.focus), egui::StrokeKind::Inside);
-        }
-        let font = theme::semibold_font(ui.ctx(), theme::density(ui.ctx()).small_size());
-        let left = rect.left_center() + vec2(8.0, 0.0);
-        p.text(left, egui::Align2::LEFT_CENTER, name.to_uppercase(), font, c.text_muted);
-        let at = egui::Rect::from_center_size(rect.right_center() - vec2(13.0, 0.0), vec2(12.0, 12.0));
-        icons::paint(p, at, if open { Icon::ChevronDown } else { Icon::ChevronRight }, c.text_muted, c.text_muted);
-        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, name));
-        if r.clicked() {
+        if title(ui, name, open).clicked() {
             if open {
                 self.prefs.collapsed.push(id.into());
             } else {
@@ -265,9 +248,32 @@ impl Main {
     }
 }
 
+/// El título de una sección. Un clic la pliega.
+pub(crate) fn title(ui: &mut Ui, name: &str, open: bool) -> egui::Response {
+    let c = pane::colors(ui);
+    if ui.cursor().top() > ui.max_rect().top() + 1.0 {
+        ui.add_space(10.0);
+    }
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), egui::Sense::click());
+    let p = ui.painter();
+    if r.hovered() {
+        p.rect_filled(rect, 5.0, c.hover);
+    }
+    if r.has_focus() {
+        p.rect_stroke(rect, 5.0, egui::Stroke::new(2.0, c.focus), egui::StrokeKind::Inside);
+    }
+    let font = theme::semibold_font(ui.ctx(), theme::density(ui.ctx()).small_size());
+    let left = rect.left_center() + vec2(8.0, 0.0);
+    p.text(left, egui::Align2::LEFT_CENTER, name.to_uppercase(), font, c.text_muted);
+    let at = egui::Rect::from_center_size(rect.right_center() - vec2(13.0, 0.0), vec2(12.0, 12.0));
+    icons::paint(p, at, if open { Icon::ChevronDown } else { Icon::ChevronRight }, c.text_muted, c.text_muted);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, name));
+    r
+}
+
 type Paint<'a> = &'a dyn Fn(&egui::Painter, egui::Rect, egui::Color32, egui::Color32);
 
-fn kind_row(ui: &mut Ui, label: &str, k: Kind, on: bool) -> egui::Response {
+pub(crate) fn kind_row(ui: &mut Ui, label: &str, k: Kind, on: bool) -> egui::Response {
     row(ui, &|p, r, i, a| kinds::paint(p, r, k, i, a), label, None, on)
 }
 

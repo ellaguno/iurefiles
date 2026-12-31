@@ -104,7 +104,7 @@ impl Main {
 }
 
 /// Las carpetas de una ruta, desde su lugar conocido más cercano o desde la raíz.
-fn crumbs(p: &Path, root: Option<(PathBuf, String)>) -> Vec<(PathBuf, String)> {
+pub(crate) fn crumbs(p: &Path, root: Option<(PathBuf, String)>) -> Vec<(PathBuf, String)> {
     let mut out: Vec<(PathBuf, String)> = Vec::new();
     for a in p.ancestors() {
         match &root {

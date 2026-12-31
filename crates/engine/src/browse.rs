@@ -46,16 +46,17 @@ pub struct Listing {
 }
 
 /// Lee la carpeta en su propio hilo. Si el disco se cuelga, se cuelga ese hilo y nada más.
-pub fn list(store: Arc<Store>, look: Look, wake: Wake) -> Receiver<Result<Listing, String>> {
+/// `store`: el índice, si ya está abierto.
+pub fn list(store: Option<Arc<Store>>, look: Look, wake: Wake) -> Receiver<Result<Listing, String>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let _ = tx.send(read(&store, look));
+        let _ = tx.send(read(store.as_deref(), look));
         wake();
     });
     rx
 }
 
-fn read(store: &Store, look: Look) -> Result<Listing, String> {
+fn read(store: Option<&Store>, look: Look) -> Result<Listing, String> {
     let remote = look.remote || iurefiles_scan::is_remote(&look.dir);
     let mut filter = NameFilter::new(&look.filter);
     let (mut rows, mut cut) = (Vec::new(), false);
@@ -103,7 +104,9 @@ fn read(store: &Store, look: Look) -> Result<Listing, String> {
         };
         rows.push(Row { path, rec, dir });
     }
-    known(store, &look.dir, &mut rows);
+    if let Some(s) = store {
+        known(s, &look.dir, &mut rows);
+    }
     rows.sort_by_cached_key(|r| Key::new(r, look.sort));
     Ok(Listing { look, rows, cut })
 }
@@ -233,16 +236,16 @@ mod tests {
         for n in ["Acta 10.pdf", "acta 2.pdf", "Ábaco.txt", "árbol.png", ".oculto", "zorro.pdf"] {
             fs::write(p.join(n), n).unwrap();
         }
-        let l = read(&store, look(&p)).unwrap();
+        let l = read(Some(&store), look(&p)).unwrap();
         assert_eq!(names(&l), ["Zeta", "Ábaco.txt", "acta 2.pdf", "Acta 10.pdf", "árbol.png", "zorro.pdf"]);
         assert!(l.rows[0].dir && !l.rows[1].dir && !is_indexed(&l.rows[1].rec));
-        let l = read(&store, Look { sort: Sort::NameDesc, ..look(&p) }).unwrap();
+        let l = read(Some(&store), Look { sort: Sort::NameDesc, ..look(&p) }).unwrap();
         assert_eq!(names(&l), ["Zeta", "zorro.pdf", "árbol.png", "Acta 10.pdf", "acta 2.pdf", "Ábaco.txt"]);
-        let l = read(&store, Look { filter: "ACTA".into(), hidden: true, ..look(&p) }).unwrap();
+        let l = read(Some(&store), Look { filter: "ACTA".into(), hidden: true, ..look(&p) }).unwrap();
         assert_eq!(l.rows.len(), 2);
-        let l = read(&store, Look { kind: Some(Kind::Pdf), hidden: true, remote: true, ..look(&p) }).unwrap();
+        let l = read(Some(&store), Look { kind: Some(Kind::Pdf), hidden: true, remote: true, ..look(&p) }).unwrap();
         assert!(l.rows.len() == 3 && l.rows.iter().all(|r| r.rec.remote));
-        assert!(read(&store, look(&p.join("no"))).is_err());
+        assert!(read(Some(&store), look(&p.join("no"))).is_err());
     }
 
     #[test]
@@ -271,7 +274,7 @@ mod tests {
         w.put(&p.join("a.txt").to_string_lossy(), &rec(7), "hola").unwrap();
         w.put(&p.join("sub/a.txt").to_string_lossy(), &rec(8), "hola").unwrap();
         w.commit().unwrap();
-        let l = read(&store, look(&p)).unwrap();
+        let l = read(Some(&store), look(&p)).unwrap();
         let a = &l.rows[1].rec;
         assert_eq!((a.id, a.status, a.size), (7, Status::Leido, 4));
         assert!(is_indexed(a) && a.mtime > 5);
