@@ -503,7 +503,7 @@ fn mapa_y_palabras_de_tipo() {
     h.get_by_label("Por tipo").click();
     until(&mut h, "Video 40 KB", true);
     // El archivo grande ocupa casi todo: un clic en medio lo elige.
-    let at = place(&h, "Mapa de tamaños").center();
+    let at = h.get_by_label("Mapa de tamaños").rect().center();
     h.hover_at(at);
     h.drag_at(at);
     h.drop_at(at);

@@ -926,7 +926,7 @@ impl Main {
         {
             self.run(ctx, Cmd::Up);
         }
-        // Con el teclado en los archivos, Esc quita primero lo buscado y luego el tipo.
+        // egui ya le quitó el foco a la búsqueda. Esc quita primero lo buscado y luego el tipo.
         if self.page == Page::Search
             && !ctx.text_edit_focused()
             && !ctx.any_popup_open()
@@ -937,6 +937,7 @@ impl Main {
                 self.kind = None;
             }
             self.text.clear();
+            self.focus_search = true;
         }
         // En la búsqueda vacía no hay texto que cambiar: la tecla es para los archivos.
         let typing = self.page != Page::Search || ctx.text_edit_focused() && !self.text.is_empty();
@@ -1159,8 +1160,6 @@ impl Main {
         if r.lost_focus() && !self.text.is_empty() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.text.clear();
             r.request_focus();
-        } else if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
-            self.kind = None;
         }
         if commands {
             let keys = ctx.format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K));

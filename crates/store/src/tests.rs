@@ -254,7 +254,7 @@ fn filtro_por_nombre_fuera_del_indice() {
     let fits = |text: &str, name: &str| {
         NameFilter::new(text).fits(name, name.rsplit_once('.').map_or("", |n| n.1), 1_000_000_000_000)
     };
-    for text in ["", "enya", "flow", "midi", "todos los archivos midi", "audio enya", "*.mid", "2001", "-pdf"] {
+    for text in ["", "enya", "flow", "midi", "todos los archivos midi", "audio enya", "*.mid", "midi de 2001", "-pdf"] {
         assert!(fits(text, "Enya.OrinocoFlow.mid"), "{text}");
     }
     for text in ["video", "enya pdf", "hoy enya midi", "-enya"] {

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use iurefiles_engine::passes::ReadOptions;
 use iurefiles_engine::{Answer, Ask, Command, Engine, Finder, Options, Pause, Phase, SourceState, Wake};
 use iurefiles_extract::pool::WorkerCommand;
+use iurefiles_model::Kind;
 use iurefiles_store::{Search, Store, StoreKey};
 
 const WORKER: &str = r#"while read -r l; do
@@ -145,7 +146,7 @@ fn cambia_de_tipo_sin_volver_a_leer() {
     let mut w = r.store.writer().unwrap();
     w.put(&path, &rec, "manzana vieja").unwrap();
     w.finish().unwrap();
-    drop((r.store, r.previews));
+    drop(r.store);
     let r = t.start();
     r.until("cambiar de tipo", |r| r.find("tipo:texto") == ["a.txt"]);
     assert_eq!(r.find("vieja"), ["a.txt"]);
