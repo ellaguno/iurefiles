@@ -2,7 +2,9 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
-## Sin publicar
+## 0.4.1
+
+Se usa desde que se abre, y el mapa de tamaños estrena aspecto.
 
 - **El mapa de tamaños, rediseñado.** En mosaico, cada carpeta es un panel del color de lo que más tiene; al
   elegir un archivo sale su tarjeta para abrirlo, verlo en su carpeta o mandarlo a la papelera. Al entrar a
