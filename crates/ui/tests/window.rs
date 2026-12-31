@@ -543,9 +543,24 @@ fn etiquetas_clientes_y_repetidos() {
     until(&mut h, "1 grupo", true);
     h.get_by_label("Elegir las copias").click();
     h.run_steps(3);
+    // El que se iba a quedar desaparece por fuera: no se borra la única copia.
+    fs::rename(docs.join("2026/firmado.txt"), docs.with_file_name("firmado.txt")).unwrap();
+    h.key_press(Key::Delete);
+    until(&mut h, "no se borró nada", true);
+    assert!(docs.join("Copias/contrato (2).txt").exists());
+    fs::rename(docs.with_file_name("firmado.txt"), docs.join("2026/firmado.txt")).unwrap();
+    h.key_press(Key::F5);
+    until(&mut h, "Al día", true);
+    until(&mut h, "3 archivos en el índice", true);
     until(&mut h, "Urgente (1)", true);
+    h.get_by_label("Buscar otra vez").click();
+    until(&mut h, "1 grupo", true);
+    h.get_by_label("Elegir las copias").click();
+    h.run_steps(3);
     h.key_press(Key::Delete);
     until(&mut h, "No hay repetidos", true);
+    // Se queda el que tiene la etiqueta.
+    assert!(docs.join("2026/firmado.txt").exists());
     let left =
         [docs.join("2026/firmado.txt"), docs.join("Copias/contrato (2).txt")].iter().filter(|p| p.exists()).count();
     assert_eq!(left, 1);

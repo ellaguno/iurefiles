@@ -209,7 +209,12 @@ impl Main {
     fn label_row(&mut self, ui: &mut Ui, l: &Label, indent: f32, toggle: &mut Option<u64>) {
         let n = self.shelf.now.counts.get(&l.id).copied().unwrap_or(0);
         let on = self.label == Some(l.id);
-        let ink = color(l);
+        // En una barra oscura, los tonos profundos no se verían.
+        let ink = if crate::pane::colors(ui).dark {
+            theme::blend(color(l), Color32::from_white_alpha(120))
+        } else {
+            color(l)
+        };
         let r = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -432,7 +437,7 @@ impl Main {
             let enter = ui.input(|i| i.key_pressed(Key::Enter));
             ui.add_space(6.0);
             // Siempre del mismo alto: si no, la ventanita brincaría al escribir.
-            let list = egui::ScrollArea::vertical().max_height(300.0).min_scrolled_height(300.0);
+            let list = egui::ScrollArea::vertical().max_height(250.0).min_scrolled_height(250.0);
             list.auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 for l in rows.iter().take(MAX_ROWS) {
@@ -461,7 +466,7 @@ impl Main {
                             LabelKind::Proyecto => pick("Create project", "Crear proyecto"),
                             LabelKind::Contacto => pick("Create contact", "Crear contacto"),
                         };
-                        if icons::menu_item(ui, Some(icon(k)), &format!("{what} «{name}»")).clicked() {
+                        if plain_row(ui, icon(k), &format!("{what} «{name}»")).clicked() {
                             create = Some(k);
                         }
                     }
@@ -703,6 +708,22 @@ fn marks(s: &State, paths: &[PathBuf]) -> HashMap<u64, Mark> {
 
 fn row_with(ui: &mut Ui, i: Icon, label: &str, on: bool) -> Response {
     paint_icon(ui, &|p, r, ink, a| icons::paint(p, r, i, ink, a), label, on)
+}
+
+fn plain_row(ui: &mut Ui, i: Icon, label: &str) -> Response {
+    let c = theme::colors(ui);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() || resp.has_focus() {
+        p.rect_filled(r, 5.0, c.hover);
+    }
+    let at = Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), vec2(16.0, 16.0));
+    icons::paint(p, at, i, c.text_muted, c.accent);
+    let left = at.right() + 10.0;
+    let g = iurefficient_ui::widgets::text::elided(ui, label, theme::body_font(ui.ctx()), c.text, r.right() - left);
+    p.galley(pos2(left, r.center().y - g.size().y / 2.0), g, c.text);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    resp
 }
 
 fn check_row(ui: &mut Ui, l: &Label, client: Option<&str>, m: Mark) -> Response {

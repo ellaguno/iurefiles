@@ -1,92 +1,100 @@
 # IureFiles
 
-Recorre tus carpetas, mira y reproduce lo que hay en ellas, y encuentra cualquier archivo por nombre, tipo,
-fecha o contenido. También los ordena: crear carpetas, renombrar, copiar, mover y enviar a la papelera, **solo
-cuando lo pides y con deshacer**. Todo ocurre en tu equipo: ni el texto ni los nombres salen de él.
+**English** · [Español](README.es.md)
 
-> **Fase 1.** Ya tiene ventana y el índice se guarda cifrado, pero es una versión temprana. Linux primero.
+Browse your folders, look at and play what is in them, and find any file by name, type, date or contents. It also
+keeps them in order: tag them, link them to clients and projects, create folders, rename, copy, move and send to
+the trash, **only when you ask and with undo**. Everything happens on your computer: neither text nor names leave it.
 
-El plan completo está en [docs/plan.md](docs/plan.md); las mediciones, en [docs/fase-1.md](docs/fase-1.md) y
-[docs/fase-0.md](docs/fase-0.md).
+![IureFiles window](docs/screenshots/1.png)
 
-## Instalar en Linux
+> **Early version.** Linux first. Windows and macOS builds exist, but only for testing.
 
-Desde [iureapps](https://github.com/ellaguno/iureapps), el lanzador de la suite, o con los paquetes de la
-[última versión](https://github.com/ellaguno/iurefiles/releases/latest): `.AppImage`, `.deb`, `.rpm` o
-`.tar.gz` (descomprime y ejecuta `./instalar.sh`). Los cambios están en [CHANGELOG.md](CHANGELOG.md). O compila:
+The window is in English and Spanish. The full plan ([docs/plan.md](docs/plan.md)) and the measurements
+([phase 2](docs/fase-2.md), [phase 1](docs/fase-1.md), [phase 0](docs/fase-0.md)) are in Spanish.
+
+## Install on Linux
+
+From [iureapps](https://github.com/ellaguno/iureapps), the suite's launcher, or with the packages of the
+[latest release](https://github.com/ellaguno/iurefiles/releases/latest): `.AppImage`, `.deb`, `.rpm` or `.tar.gz`
+(unpack it and run `./instalar.sh`). Changes are listed in [CHANGELOG.md](CHANGELOG.md), in Spanish. Or build it:
 
 ```bash
 cargo build --release -p iurefiles && packaging/linux/instalar.sh
 ```
 
-Necesita un llavero (GNOME Keyring o KWallet) y, para el sonido, PipeWire, PulseAudio o ALSA (`pw-cat`, `pacat`
-o `aplay`). `instalar.sh --quitar` desinstala lo que puso `instalar.sh`.
+It needs a keyring (GNOME Keyring or KWallet) and, for sound, PipeWire, PulseAudio or ALSA (`pw-cat`, `pacat` or
+`aplay`). `instalar.sh --quitar` removes what `instalar.sh` installed.
 
-## Teclado
+## Keyboard
 
-Se escribe directamente; las flechas recorren los resultados y Enter abre. Ctrl+K muestra todos los
-comandos con sus atajos.
+Just type; the arrows move through the results and Enter opens. Ctrl+K shows every command with its shortcut.
 
-Al entrar a una carpeta se ve su contenido, y lo que se escribe se busca dentro de ella. Alt con las flechas
-va atrás, adelante y arriba; Ctrl+H muestra lo oculto.
+Inside a folder you see its contents, and what you type is searched within it. Alt with the arrows goes back,
+forward and up; Ctrl+H shows hidden files.
 
-| Tecla | Qué hace |
+| Key | What it does |
 |---|---|
-| Ctrl+Mayús+N | Carpeta nueva |
-| F2 | Renombrar |
-| Ctrl+C, Ctrl+X, Ctrl+V | Copiar, cortar y pegar, también con otras aplicaciones |
-| Supr | Enviar a la papelera; nada se borra |
-| Ctrl+Z | Deshacer |
-| Ctrl o Mayús con clic, Ctrl+A | Elegir varios |
+| Ctrl+Shift+N | New folder |
+| F2 | Rename |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut and paste, also with other applications |
+| Delete | Move to the trash; nothing is erased |
+| Ctrl+Z | Undo |
+| Ctrl+T | Tag or link |
+| Ctrl+S | Save this search |
+| Ctrl or Shift with click, Ctrl+A | Select several |
 
-Si ya hay algo con ese nombre, pregunta. Lo que se reemplaza va a la papelera.
+If there is already something with that name, it asks. What gets replaced goes to the trash.
 
-## Aspecto
+## Tags, clients, projects and contacts
 
-En Ajustes se eligen la letra y su tamaño, el color de acento, los de la barra lateral, la barra de título, la
-lista y la vista previa, o una de las combinaciones hechas.
+They are kept encrypted next to the index, never inside your files, and **follow the file** when it is renamed or
+moved, even outside IureFiles. When it is not certain which file it is, IureFiles asks instead of guessing. They can
+be exported to JSON (a full backup, which can be imported) or CSV; the exported file is not encrypted.
 
-## Línea de comandos
+## Search
 
-`iurefiles-cli` sirve para medir. Usa su propio índice, **sin cifrar**: solo con carpetas de prueba.
+`contract "in writing" type:pdf client:acme after:2026-01 -draft`
 
-```bash
-cargo run --release -p iurefiles-cli -- indexar ~/carpeta-de-prueba
+- **Operators**, in English or Spanish: `type:`, `name:`, `folder:`, `content:`, `before:`, `after:`, `status:`,
+  `tag:`, `client:`, `project:`, `contact:` and `without:` (`without:link`, `without:client`…).
+- Quotes for phrases and `-` to exclude. Accents and case do not matter.
+- It reads PDF, Word, Excel, PowerPoint, OpenDocument, HTML and text. Anything else is indexed by name. Network
+  drives and files that are only in the cloud are indexed by name, without downloading them.
+- **`.iurefilesignore`** leaves files out, with the syntax of `.gitignore`.
+
+## AI assistants (MCP)
+
+An assistant can search your files and read their text, if you allow it in Settings › AI assistants. It is **off by
+default**, allowed folder by folder and read-only, and there is a log of what was looked up. IureFiles sends nothing
+anywhere, but **an assistant that works in the cloud does receive what it reads**.
+
+```json
+{ "mcpServers": { "iurefiles": { "command": "iurefiles", "args": ["--mcp"] } } }
 ```
 
-```bash
-cargo run --release -p iurefiles-cli -- buscar contrato '"por escrito"' tipo:pdf carpeta:acme -borrador
-```
+## Command line
 
-- **Operadores:** `tipo:`, `nombre:`, `carpeta:`, `contenido:`, `antes:`, `despues:` y `estado:`; comillas
-  para frases y `-` para excluir. No importan acentos ni mayúsculas.
-- **`informe`** da cifras sin nombres de archivos, para poder compartirlas. `informe --fallos` sí los muestra.
-- **`indexar --iureocr <programa>`** reconoce los PDF escaneados con [IureOCR](https://github.com/ellaguno/iureocr),
-  sin crear archivos junto a ellos. Necesita una versión **posterior a la 0.6.2**. Va al final, toma segundos por
-  página y se puede interrumpir: la siguiente vez sigue con los archivos que falten.
-  - `--imagenes` incluye fotos e imágenes sueltas.
-  - `--paginas <n>` cambia el máximo por archivo (100).
-- **`.iurefilesignore`** excluye archivos, con la sintaxis de `.gitignore`.
+`iurefiles-cli` is for measuring. It uses its own index, **not encrypted**: only for test folders. Its commands are
+described in the [Spanish README](README.es.md#línea-de-comandos).
 
-Lee PDF, Word, Excel, PowerPoint, OpenDocument, HTML y texto. De lo demás indexa el nombre. Las unidades
-de red y los archivos que solo están en la nube se indexan por nombre, sin descargarlos.
+## Layout
 
-## Organización
-
-| Crate | Qué hace |
+| Crate | What it does |
 |---|---|
-| `model` | Tipos comunes |
-| `scan` | Recorre carpetas y decide qué no entra |
-| `extract` | Saca el texto y prepara lo que se ve, en procesos separados con límite de tiempo y memoria |
-| `media` | Reproduce audio y video, también en procesos separados |
-| `crypt` | Cifrado del índice |
-| `store` | Índice (redb y tantivy) y búsqueda |
-| `ops` | Lo único que cambia archivos: carpeta nueva, renombrar, copiar, mover, papelera y deshacer |
-| `engine` | Indexación continua, vigilancia, búsqueda y miniaturas en segundo plano |
-| `ui` | La ventana |
-| `iurefiles` | La aplicación |
-| `iurefiles-cli` | Línea de comandos para medir |
+| `model` | Common types |
+| `scan` | Walks folders and decides what stays out |
+| `extract` | Gets the text and prepares what is shown, in separate processes with time and memory limits |
+| `media` | Plays audio and video, also in separate processes |
+| `crypt` | Encryption of the index |
+| `store` | Index (redb and tantivy), search, tags and links |
+| `ops` | The only one that changes files: new folder, rename, copy, move, trash and undo |
+| `engine` | Continuous indexing, watching, links that follow their files, duplicates and thumbnails |
+| `mcp` | Read-only search for assistants |
+| `ui` | The window |
+| `iurefiles` | The application |
+| `iurefiles-cli` | Command line for measuring |
 
-## Licencia
+## License
 
-Apache-2.0. Ver [NOTICE](NOTICE).
+Apache-2.0. See [NOTICE](NOTICE).

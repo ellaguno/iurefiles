@@ -1,11 +1,11 @@
 //! Archivos repetidos: una lista en grupos, con todo lo que se puede hacer en cualquier otra.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::{Align, Layout, RichText, Ui, vec2};
-use iurefficient_ui::{EmptyState, Icon, pick, theme};
+use iurefficient_ui::{EmptyState, Icon, Severity, pick, theme};
 use iurefiles_engine::Row;
 use iurefiles_engine::prints::{Group, Repeated};
 
@@ -34,11 +34,11 @@ impl Copies {
 
     /// Lo que se fue o cambió de nombre no obliga a buscar de nuevo.
     pub fn forget(&mut self, gone: &[PathBuf], moved: &[(PathBuf, PathBuf)]) {
-        let under = |p: &str, dirs: &[PathBuf]| dirs.iter().any(|d| std::path::Path::new(p).starts_with(d));
+        let under = |p: &str, dirs: &[PathBuf]| dirs.iter().any(|d| Path::new(p).starts_with(d));
         for g in &mut self.groups {
             g.retain_mut(|r| {
                 for (from, to) in moved {
-                    if let Ok(rest) = std::path::Path::new(&r.path).strip_prefix(from) {
+                    if let Ok(rest) = Path::new(&r.path).strip_prefix(from) {
                         let to = if rest.as_os_str().is_empty() { to.clone() } else { to.join(rest) };
                         r.path = to.to_string_lossy().into_owned();
                         break;
@@ -99,8 +99,8 @@ impl Main {
                     }
                     if !copies.groups.is_empty() {
                         let tip = pick(
-                            "Selects all but the oldest of each group. Nothing is deleted until you say so.",
-                            "Elige todos menos el más antiguo de cada grupo. No se borra nada hasta que tú lo digas.",
+                            "Selects all but one of each group: the one with tags or links stays, or else the oldest. Nothing is deleted until you say so.",
+                            "Elige todos menos uno de cada grupo: se queda el que tiene etiquetas o vínculos o, si no, el más antiguo. No se borra nada hasta que tú lo digas.",
                         );
                         choose = ui.button(pick("Choose the copies", "Elegir las copias")).on_hover_text(tip).clicked();
                     }
@@ -120,13 +120,45 @@ impl Main {
 
     fn choose_copies(&mut self) {
         let Some(c) = &self.repeated else { return };
-        let copies: HashSet<&str> = c.groups.iter().flat_map(|g| g.iter().skip(1)).map(|r| r.path.as_str()).collect();
+        let org = &self.shelf.now;
+        let copies = |g: &Group| {
+            // Se queda el que tiene etiquetas o vínculos; si no, el más antiguo.
+            let keep = g.iter().position(|r| org.at_path(&r.path).is_some()).unwrap_or(0);
+            let rest = g.iter().enumerate().filter(move |(i, _)| *i != keep);
+            rest.map(|(_, r)| r.path.clone()).collect::<Vec<_>>()
+        };
+        let copies: HashSet<String> = c.groups.iter().flat_map(copies).collect();
         let (rows, _) = c.rows();
         let key = |i: usize| rows.get(i).map_or(0, |r| r.rec.id);
         self.list.selection.clear();
         for (i, _) in rows.iter().enumerate().filter(|(_, r)| copies.contains(r.path.as_str())) {
             self.list.selection.click(i, egui::Modifiers::COMMAND, &key);
         }
+    }
+
+    /// La lista puede tener ya un rato: si el que se iba a quedar desapareció o cambió, borrar las
+    /// copias sería perder el archivo. `false`: se vuelve a buscar en vez de borrar.
+    pub(crate) fn copies_are_safe(&mut self, ctx: &egui::Context, chosen: &[PathBuf]) -> bool {
+        let Some(c) = &self.repeated else { return true };
+        let chosen: HashSet<&Path> = chosen.iter().map(PathBuf::as_path).collect();
+        let intact = |r: &&Row| {
+            let m = std::fs::symlink_metadata(&r.path);
+            m.is_ok_and(|m| m.is_file() && m.len() == r.rec.size && iurefiles_scan::mtime(&m) == r.rec.mtime)
+        };
+        let safe = c.groups.iter().all(|g| {
+            let (go, stay): (Vec<&Row>, Vec<&Row>) = g.iter().partition(|r| chosen.contains(Path::new(&r.path)));
+            // Elegirlos todos a mano es decisión de quien los eligió.
+            go.is_empty() || stay.is_empty() || stay.iter().any(intact)
+        });
+        if !safe {
+            let msg = pick(
+                "Some originals changed or are gone, so nothing was deleted. Searching again.",
+                "Algún original cambió o ya no está, así que no se borró nada. Se busca otra vez.",
+            );
+            self.toasts.push(Severity::Warning, msg, None, 8.0);
+            self.find_repeated(ctx);
+        }
+        safe
     }
 
     /// Mientras se busca, o si no hay nada. `false` si hay una lista que enseñar.

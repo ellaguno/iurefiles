@@ -142,7 +142,7 @@ impl Cmd {
             Cmd::Undo => pick("Undo the last file change", "Deshacer lo último"),
             Cmd::SelectAll => pick("Select all", "Seleccionar todo"),
             Cmd::Assign => pick("Tag or link…", "Etiquetar o ligar…"),
-            Cmd::NewLabel => pick("New tag or client…", "Nueva etiqueta o cliente…"),
+            Cmd::NewLabel => pick("New tag…", "Nueva etiqueta…"),
             Cmd::SaveSearch => pick("Save this search…", "Guardar esta búsqueda…"),
             Cmd::Repeated => pick("Find duplicate files", "Buscar archivos repetidos"),
             Cmd::Lost => pick("Links whose file is missing", "Vínculos sin encontrar"),

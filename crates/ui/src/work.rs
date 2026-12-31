@@ -140,9 +140,9 @@ impl Main {
         self.dialog = Some(Dialog::Name { of, text: r.name().to_string(), fresh: true });
     }
 
-    pub(crate) fn trash_chosen(&mut self) {
+    pub(crate) fn trash_chosen(&mut self, ctx: &Context) {
         let paths = self.chosen();
-        if !paths.is_empty() {
+        if !paths.is_empty() && self.copies_are_safe(ctx, &paths) {
             self.keep_place = self.first_chosen();
             self.core.ops.run(Op::Trash { paths });
         }

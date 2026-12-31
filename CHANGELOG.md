@@ -2,6 +2,15 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
+## Sin publicar
+
+- **Etiquetas, clientes, proyectos y contactos** (Ctrl+T). Siguen a su archivo aunque cambie de nombre o de lugar
+  fuera de IureFiles; con dudas, pregunta. Se buscan con `cliente:`, `etiqueta:`, `sin:vinculo`…
+- **Búsquedas guardadas** (Ctrl+S) en la barra lateral.
+- **Archivos repetidos**, por su contenido, con un botón para elegir las copias.
+- **Exportar e importar** etiquetas y vínculos.
+- **Búsqueda para asistentes de IA** (MCP): de solo lectura, apagada por omisión y con permiso por carpeta.
+
 ## 0.2.0
 
 Ahora IureFiles también ordena tus archivos y muestra los documentos de Office. Es temprana y solo para Linux x64.

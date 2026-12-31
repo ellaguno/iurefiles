@@ -1032,7 +1032,7 @@ impl Main {
             (Cmd::Copy, _) => self.copy_chosen(ctx, false),
             (Cmd::Cut, _) => self.copy_chosen(ctx, true),
             (Cmd::Paste, _) => self.paste_from_menu(ctx),
-            (Cmd::Trash, _) => self.trash_chosen(),
+            (Cmd::Trash, _) => self.trash_chosen(ctx),
             (Cmd::Undo, _) => self.core.ops.undo(None),
             (Cmd::SelectAll, _) => {
                 if let Some(f) = &self.found {
