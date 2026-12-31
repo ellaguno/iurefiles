@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use iurefiles_crypt::{EncBackend, EncDirectory, Keys, MARKER_FILE, Xts};
 use iurefiles_model::{FileRecord, Kind, Status};
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, TopDocs};
 use tantivy::directory::MmapDirectory;
@@ -175,6 +175,14 @@ struct Row {
     rec: FileRecord,
 }
 
+/// Una escritura. Tarda un poco más en confirmarse, pero si el equipo se apaga a la mitad, la
+/// próxima vez el índice abre igual de rápido: sin esto habría que recorrerlo entero.
+fn write(db: &Database) -> Result<WriteTransaction> {
+    let mut tx = db.begin_write()?;
+    tx.set_quick_repair(true);
+    Ok(tx)
+}
+
 impl Store {
     /// Abre el índice de `dir` o lo crea, cifrado si hay `key`. No toca una carpeta con otras cosas.
     pub fn create(dir: &Path, key: Option<&StoreKey>) -> Result<Self> {
@@ -222,17 +230,21 @@ impl Store {
         let org = Org::open(db(ORG_FILE, keys.as_ref().map(|k| &k.links))?)?;
         let thumbs = db(THUMBS_FILE, keys.as_ref().map(|k| &k.thumbs))?;
         let db = db(FILES_FILE, keys.as_ref().map(|k| &k.records))?;
-        let tx = db.begin_write()?;
-        tx.open_table(FILES)?;
-        tx.open_table(META)?;
-        tx.commit()?;
-        let tx = thumbs.begin_write()?;
-        for t in OLD_THUMBS {
-            tx.delete_table(t)?;
+        // Escribir espera al disco: solo la primera vez.
+        let tx = db.begin_read()?;
+        if tx.open_table(FILES).is_err() || tx.open_table(META).is_err() {
+            let tx = write(&db)?;
+            tx.open_table(FILES)?;
+            tx.open_table(META)?;
+            tx.commit()?;
         }
-        tx.open_table(THUMBS)?;
-        tx.open_table(PRINTS)?;
-        tx.commit()?;
+        let tx = thumbs.begin_read()?;
+        if tx.open_table(THUMBS).is_err() || tx.open_table(PRINTS).is_err() {
+            let tx = write(&thumbs)?;
+            tx.open_table(THUMBS)?;
+            tx.open_table(PRINTS)?;
+            tx.commit()?;
+        }
         let (schema, f) = schema();
         let text = dir.join("texto");
         fs::create_dir_all(&text)?;
@@ -243,6 +255,18 @@ impl Store {
         index.tokenizers().register(TOKENIZER, analyzer());
         let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
         Ok(Self { dir: dir.to_path_buf(), db, thumbs, index, reader, f, org })
+    }
+
+    /// Borra lo que dejaron versiones anteriores. Puede tardar: nunca al abrir.
+    pub fn tidy(&self) -> Result<()> {
+        for old in OLD_THUMBS {
+            if self.thumbs.begin_read()?.open_table(old).is_ok() {
+                let tx = write(&self.thumbs)?;
+                tx.delete_table(old)?;
+                tx.commit()?;
+            }
+        }
+        Ok(())
     }
 
     /// Etiquetas, vínculos y búsquedas guardadas.
@@ -261,7 +285,7 @@ impl Store {
     }
 
     pub fn set_prints(&self, all: &[(u64, i64, u64, String)]) -> Result<()> {
-        let tx = self.thumbs.begin_write()?;
+        let tx = write(&self.thumbs)?;
         {
             let mut t = tx.open_table(PRINTS)?;
             for (id, mtime, size, print) in all {
@@ -286,7 +310,7 @@ impl Store {
         for f in [FILES_FILE, THUMBS_FILE, ORG_FILE, MARKER_FILE, CACHE_TAG, MARK] {
             fs::remove_file(dir.join(f)).or_else(ignore_missing)?;
         }
-        for f in ["puente.json", "puente.sock"] {
+        for f in ["puente.json", "puente.sock", "apariencia.json"] {
             let _ = fs::remove_file(dir.join(f));
         }
         // Si el usuario guardó algo más ahí, la carpeta se queda.
@@ -341,7 +365,7 @@ impl Store {
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
-        let tx = self.db.begin_write()?;
+        let tx = write(&self.db)?;
         tx.open_table(META)?.insert(key, value)?;
         Ok(tx.commit()?)
     }
@@ -357,7 +381,7 @@ impl Store {
     }
 
     pub fn set_thumb(&self, id: u64, mtime: i64, data: &[u8]) -> Result<()> {
-        let tx = self.thumbs.begin_write()?;
+        let tx = write(&self.thumbs)?;
         tx.open_table(THUMBS)?.insert(id, (mtime, data))?;
         Ok(tx.commit()?)
     }
@@ -553,7 +577,7 @@ impl Writer<'_> {
 
     pub fn commit(&mut self) -> Result<()> {
         self.w.commit()?;
-        let tx = self.store.db.begin_write()?;
+        let tx = write(&self.store.db)?;
         {
             let mut t = tx.open_table(FILES)?;
             for id in &self.removes {
@@ -565,7 +589,7 @@ impl Writer<'_> {
         }
         tx.commit()?;
         if !self.removes.is_empty() {
-            let tx = self.store.thumbs.begin_write()?;
+            let tx = write(&self.store.thumbs)?;
             {
                 let (mut t, mut p) = (tx.open_table(THUMBS)?, tx.open_table(PRINTS)?);
                 for id in self.removes.drain(..) {

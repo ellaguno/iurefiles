@@ -2,10 +2,33 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
-## Sin publicar
+## 0.5.0
+
+Las páginas HTML se ven como páginas, sin abrir el navegador.
 
 - **Páginas HTML dibujadas** en la vista previa y en las miniaturas, con su código a un clic. Usa los estilos e
-  imágenes guardados junto a la página; no ejecuta JavaScript ni se conecta a la red. Las miniaturas se rehacen.
+  imágenes guardados junto a la página, como los que deja «Guardar página completa».
+- **Aislada:** no ejecuta JavaScript, no se conecta a la red y no abre nada fuera de la carpeta de la página.
+- Las páginas que se arman con JavaScript no se pueden dibujar: se avisa y se muestra su código.
+
+Al abrir esta versión se rehacen las miniaturas. La descarga crece unos 9 MB por el motor que dibuja las páginas.
+
+## 0.4.1
+
+Se usa desde que se abre, y el mapa de tamaños estrena aspecto.
+
+- **El mapa de tamaños, rediseñado.** En mosaico, cada carpeta es un panel del color de lo que más tiene; al
+  elegir un archivo sale su tarjeta para abrirlo, verlo en su carpeta o mandarlo a la papelera. Al entrar a
+  una carpeta, crece desde su lugar.
+- **Nueva vista en capas:** una por carpeta o por tipo, con sus partes de mayor a menor.
+- Una dona resume cuánto ocupa cada tipo; con un clic, el mapa se queda solo con ese.
+- Un reloj señala lo que ocupa bastante y casi no ha cambiado en más de 6 meses. Solo lo señala.
+- Se puede usar en cuanto se abre: mientras se desbloquea el llavero y abre el índice ya recorres tus
+  carpetas, abres archivos y escribes lo que buscas. Al terminar, sigue donde te quedaste.
+- Ya no aparece un momento la pantalla de bienvenida antes de tus archivos.
+- Si el equipo o la aplicación se cierran de golpe, la siguiente vez abre igual de rápido.
+- Guarda aparte, sin cifrar, los colores y la letra que elegiste, para dibujar la ventana desde el
+  primer momento. No lleva rutas ni nombres.
 
 ## 0.4.0
 

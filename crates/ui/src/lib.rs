@@ -11,6 +11,7 @@ mod commands;
 pub mod desktop;
 mod details;
 mod doc;
+mod early;
 mod filters;
 mod grid;
 mod header;
@@ -24,8 +25,10 @@ mod preview;
 mod repeated;
 mod settings;
 mod sidebar;
+mod strata;
 mod text;
 mod thumbs;
+mod tiles;
 mod work;
 
 pub use app::{Blocked, Core, FilesApp, Host};
