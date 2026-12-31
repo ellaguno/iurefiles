@@ -12,10 +12,10 @@ use iurefiles_model::{Kind, Status as FileStatus};
 use iurefiles_scan::{Scan, scan};
 use iurefiles_store::Store;
 
-use crate::config::{Config, SourceError, clean};
+use crate::config::{Assistants, Config, SourceError, clean};
 use crate::passes::{Known, ReadOptions};
 use crate::watch::Watch;
-use crate::{Wake, power};
+use crate::{Wake, power, prints, settle};
 
 /// Los cambios suelen llegar en ráfaga: se espera a que pase, pero no para siempre.
 const SETTLE: Duration = Duration::from_secs(2);
@@ -32,6 +32,14 @@ const EVERY_ABSENT: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_millis(500);
 const POWER_EVERY: Duration = Duration::from_secs(10);
 const SAY_EVERY: Duration = Duration::from_millis(200);
+
+/// Cuándo fue el último repaso, en milisegundos desde 1970.
+pub const CHECKED: &str = "repaso";
+
+pub(crate) fn now_millis() -> i64 {
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+}
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -55,6 +63,8 @@ pub enum Command {
     Gone(Vec<PathBuf>),
     /// Repasar todo ahora.
     Rescan,
+    /// Guardar los permisos de los asistentes, que ya cambiaron ([`Engine::allow`]).
+    SaveAssistants,
 }
 
 enum Msg {
@@ -182,6 +192,26 @@ impl Engine {
         self.config().add(dir, &self.own)
     }
 
+    /// Cambia lo que puede ver un asistente. Vale desde este momento, aunque el índice esté ocupado.
+    pub fn allow(&self, a: Assistants) {
+        {
+            let mut c = self.shared.config.lock().unwrap_or_else(PoisonError::into_inner);
+            c.assistants = a;
+            c.tidy();
+        }
+        self.send(Command::SaveAssistants);
+    }
+
+    /// Lo que puede ver un asistente ahora mismo, para quien le contesta.
+    pub fn allowed(&self) -> Arc<dyn Fn() -> Vec<String> + Send + Sync> {
+        let shared = Arc::downgrade(&self.shared);
+        Arc::new(move || {
+            // Con el motor detenido, nada.
+            let Some(s) = shared.upgrade() else { return Vec::new() };
+            s.config.lock().unwrap_or_else(PoisonError::into_inner).assistants.allowed()
+        })
+    }
+
     pub fn send(&self, c: Command) {
         let _ = self.tx.send(Msg::Do(c));
         self.shared.stop.store(true, Ordering::Relaxed);
@@ -251,6 +281,11 @@ impl Indexer {
                 self.contents();
                 continue;
             }
+            match prints::linked(&self.store, &self.shared.stop, TICK) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => self.fail(&e),
+            }
             self.publish(|_| {});
             match rx.recv_timeout(TICK) {
                 Ok(m) => {
@@ -272,6 +307,7 @@ impl Indexer {
         let c = {
             let mut c = self.shared.config.lock().unwrap_or_else(PoisonError::into_inner);
             f(&mut c);
+            c.tidy();
             c.clone()
         };
         if let Err(e) = c.save(&self.store) {
@@ -309,7 +345,8 @@ impl Indexer {
                 self.roots.remove(&p);
                 self.publish(|s| s.phase = Phase::Purging);
                 let r = self.known.forget(&self.store, |f| f.starts_with(&p));
-                self.changed(r.map(|_| ()));
+                let r = r.and_then(|_| settle::outside(&self.store, &p));
+                self.changed(r);
             }
             Msg::Do(Command::Exclude(v)) => {
                 self.set_config(|c| c.exclude = v);
@@ -322,13 +359,15 @@ impl Indexer {
                 let r = self
                     .known
                     .moved(&self.store, &v, |p| c.sources.iter().any(|s| p.starts_with(s)) && !p.starts_with(&own));
-                self.changed(r.map(|_| ()));
+                let r = r.and_then(|_| settle::moved(&self.store, &self.known, &v));
+                self.changed(r);
             }
             Msg::Do(Command::Gone(v)) => {
-                let r = self.known.gone(&self.store, &v);
+                let r = self.known.gone(&self.store, &v).and_then(|()| settle::trashed(&self.store, &v));
                 self.changed(r);
             }
             Msg::Do(Command::Rescan) => self.rescan(),
+            Msg::Do(Command::SaveAssistants) => self.set_config(|_| {}),
             Msg::Do(Command::Pause(v)) => self.set_config(|c| c.paused = v),
             Msg::Do(Command::SpareBattery(v)) => self.set_config(|c| c.spare_battery = v),
         }
@@ -385,6 +424,7 @@ impl Indexer {
         }
         r.remote = scan.dirs.is_empty();
         r.status.watched = self.watch.set(root, &scan.dirs);
+        let mark = self.known.next_id();
         let res = match self.known.names(&self.store, root, &scan) {
             Ok(c) if c.removed > 0 && self.purge => {
                 self.publish(|s| s.phase = Phase::Purging);
@@ -392,6 +432,9 @@ impl Indexer {
             }
             r => r,
         };
+        let res = res.and_then(|c| settle::settle(&self.store, &self.known, root, &scan, mark).map(|()| c));
+        // Para poder decir de cuándo es lo que se sabe.
+        let _ = self.store.set_meta(CHECKED, &now_millis().to_string());
         if self.roots.values().all(|r| !r.scanning && !r.now) {
             self.purge = false;
         }

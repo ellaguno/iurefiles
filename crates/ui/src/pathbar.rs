@@ -32,6 +32,12 @@ impl Main {
                     if self.under.is_some() && kinds::cmd_button(ui, Cmd::NewFolder).clicked() {
                         run = Some(Cmd::NewFolder);
                     }
+                    if let Some(l) = self.label.and_then(|l| self.shelf.now.labels.get(&l)) {
+                        let tip = pick("Remove this filter", "Quitar este filtro");
+                        if crate::organize::chip(ui, l, true).on_hover_text(tip).clicked() {
+                            self.label = None;
+                        }
+                    }
                     if self.under.is_some() && !indexed {
                         let tip = pick(
                             "This folder is not in your index: only names are searched here. Add it to search inside files.",

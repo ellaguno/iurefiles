@@ -284,7 +284,8 @@ fn with_folder(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, Harness<'
     h.step();
     type_in(&mut h, docs.to_str().unwrap());
     h.key_press(Key::Enter);
-    until(&mut h, &format!("{} archivos", files.len()), true);
+    let n = files.len();
+    until(&mut h, &if n == 1 { "1 archivo ·".into() } else { format!("{n} archivos") }, true);
     h.key_press(Key::Escape);
     until(&mut h, &format!("Papeles ({})", files.len()), true);
     h.get_by_label(&format!("Papeles ({})", files.len())).click();
@@ -466,4 +467,116 @@ fn agrandar_ver_datos_y_quitar_carpeta() {
     h.get_by_label("Quitar").click();
     until(&mut h, "Papeles (2)", false);
     assert!(docs.join("a.txt").exists());
+}
+
+/// El renglón de una lista que empieza así.
+fn click_row(h: &mut Harness<'_>, start: &str) {
+    until(h, start, true);
+    h.get_all_by_role(egui::accesskit::Role::ListItem)
+        .find(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(start)))
+        .unwrap()
+        .click();
+    h.run_steps(2);
+}
+
+#[test]
+fn etiquetas_clientes_y_repetidos() {
+    let ctrl = egui::Modifiers::COMMAND;
+    let (_d, docs, mut h) = with_folder(&[
+        ("contrato.txt", "la renta"),
+        ("minuta.txt", "se habló"),
+        ("Copias/contrato (2).txt", "la renta"),
+    ]);
+
+    // Con el teclado: elegir, Ctrl+T, escribir y Enter crea la etiqueta.
+    click_row(&mut h, "contrato.txt");
+    h.key_press_modifiers(ctrl, Key::T);
+    until(&mut h, "Etiquetar o ligar «contrato.txt»", true);
+    h.run_steps(5);
+    type_in(&mut h, "Urgente");
+    h.key_press(Key::Enter);
+    until(&mut h, "Urgente (1)", true);
+    // Y un cliente, con el ratón.
+    h.run_steps(3);
+    type_in(&mut h, "Acme");
+    until(&mut h, "Crear cliente «Acme»", true);
+    h.get_by_label_contains("Crear cliente «Acme»").click();
+    until(&mut h, "Acme (1)", true);
+    until(&mut h, "Acme (Cliente)", true);
+    h.get_by_label("Listo").click();
+    until(&mut h, "Listo", false);
+
+    // Se busca por su nombre, y la barra lateral filtra.
+    h.key_press_modifiers(ctrl, Key::F);
+    h.step();
+    type_in(&mut h, "cliente:acme");
+    until(&mut h, "1 resultado", true);
+    h.key_press(Key::Escape);
+    until(&mut h, "2 archivos", true);
+    h.get_by_label("Acme (1)").click();
+    until(&mut h, "1 resultado", true);
+
+    // La búsqueda se guarda, con el filtro.
+    h.key_press_modifiers(ctrl, Key::S);
+    until(&mut h, "Guardar esta búsqueda", true);
+    h.key_press(Key::Enter);
+    until(&mut h, "Acme · Papeles", true);
+
+    // El archivo cambia de nombre y de lugar por fuera, y su cliente va con él.
+    fs::create_dir(docs.join("2026")).unwrap();
+    fs::rename(docs.join("contrato.txt"), docs.join("2026/firmado.txt")).unwrap();
+    h.key_press(Key::F5);
+    until(&mut h, "firmado.txt", true);
+    until(&mut h, "Acme (1)", true);
+
+    // Borrar la etiqueta pregunta, y quita el filtro si era ella.
+    h.get_by_label("Acme (1)").click_secondary();
+    until(&mut h, "Borrar…", true);
+    h.get_by_label("Borrar…").click();
+    until(&mut h, "¿Borrarla?", true);
+    h.run_steps(5);
+    h.get_by_label("Borrar").click();
+    until(&mut h, "Acme (1)", false);
+
+    // Los repetidos: se eligen las copias y se van a la papelera.
+    h.get_by_label("Archivos repetidos").click();
+    until(&mut h, "1 grupo", true);
+    h.get_by_label("Elegir las copias").click();
+    h.run_steps(3);
+    until(&mut h, "Urgente (1)", true);
+    h.key_press(Key::Delete);
+    until(&mut h, "No hay repetidos", true);
+    let left =
+        [docs.join("2026/firmado.txt"), docs.join("Copias/contrato (2).txt")].iter().filter(|p| p.exists()).count();
+    assert_eq!(left, 1);
+}
+
+#[test]
+fn permiso_para_asistentes() {
+    let (d, _, mut h) = with_folder(&[("a.txt", "la renta")]);
+    let dir = fs::canonicalize(d.path()).unwrap().join("indice");
+    let ask = || iurefiles_mcp::bridge::ask(&dir, "buscar_archivos", &serde_json::json!({"consulta": "renta"}));
+    let total = |r: Option<Result<serde_json::Value, _>>| {
+        r.and_then(Result::ok).and_then(|v: serde_json::Value| v["total"].as_u64())
+    };
+    let _: Option<Result<_, iurefiles_mcp::Failure>> = ask();
+    assert!(ask().is_none(), "apagado por omisión");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Comma);
+    until(&mut h, "ASISTENTES DE IA", true);
+    let on = "Dejar que un asistente de este equipo";
+    h.get_by_label_contains(on).focus();
+    h.step();
+    h.key_press(Key::Space);
+    until(&mut h, "Todavía ninguna carpeta", true);
+    assert!(matches!(ask(), Some(Err(_))), "sin carpetas no ve nada");
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Papeles").focus();
+    h.step();
+    h.key_press(Key::Space);
+    until(&mut h, "Todavía ninguna carpeta", false);
+    assert_eq!(total(ask()), Some(1));
+    h.get_by_label_contains(on).focus();
+    h.step();
+    h.key_press(Key::Space);
+    until(&mut h, "Cómo conectarlo", false);
+    assert!(ask().is_none());
 }

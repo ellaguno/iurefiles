@@ -31,6 +31,11 @@ impl Known {
         Ok(Self { files, next })
     }
 
+    /// El número que se le dará al próximo archivo nuevo.
+    pub fn next_id(&self) -> u64 {
+        self.next
+    }
+
     /// Cuántos archivos cuelgan de `root`.
     pub fn count_under(&self, root: &Path) -> u64 {
         self.files.keys().filter(|p| Path::new(p).starts_with(root)).count() as u64

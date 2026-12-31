@@ -7,11 +7,13 @@ use std::time::Duration;
 use egui::{Align, Context, Key, Layout, Modifiers, RichText, Ui, vec2};
 use iurefficient_ui::{Icon, Severity, icons, pick, primary_button, theme};
 use iurefiles_engine::Command;
+use iurefiles_model::Saved;
 use iurefiles_ops::{BadName, Decision, Error, Event, Kind, Op, Question, Report, Side, names};
 
 use crate::app::{Main, folder_name};
 use crate::clip::Asked;
 use crate::commands::Cmd;
+use crate::organize::{Assign, Edit};
 use crate::text;
 
 /// Lo que dura menos que esto no enseña su avance.
@@ -31,6 +33,13 @@ pub(crate) enum Dialog {
         all: bool,
     },
     Failed(Vec<(String, String)>),
+    Assign(Assign),
+    Label(Edit),
+    Save {
+        saved: Saved,
+        fresh: bool,
+    },
+    Lost,
     /// Se soltaron aquí desde otra aplicación.
     Dropped {
         paths: Vec<PathBuf>,
@@ -154,6 +163,9 @@ impl Main {
     fn finished(&mut self, r: Report) {
         // La lista se vuelve a leer ya, y con lo nuevo elegido.
         (self.looked, self.reading) = (None, None);
+        if let Some(c) = &mut self.repeated {
+            c.forget(&r.gone, &r.moved);
+        }
         let here = |p: &&PathBuf| p.parent() == self.under.as_deref();
         self.select = r.made.iter().filter(here).map(|p| p.to_string_lossy().into_owned()).collect();
         if !r.moved.is_empty() {
@@ -260,6 +272,10 @@ impl Main {
             Dialog::Question { q, all } => question_ui(ctx, q, all),
             Dialog::Failed(v) => failed_ui(ctx, &v).then_some(Dialog::Failed(v)),
             Dialog::Dropped { paths, into } => self.dropped_ui(ctx, paths, into),
+            Dialog::Assign(a) => self.assign_ui(ctx, a),
+            Dialog::Label(e) => self.edit_ui(ctx, e),
+            Dialog::Save { saved, fresh } => self.save_ui(ctx, saved, fresh),
+            Dialog::Lost => self.lost_ui(ctx),
         };
         if keep.is_none() {
             ctx.request_repaint();

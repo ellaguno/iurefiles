@@ -16,11 +16,13 @@ use iurefficient_ui::{
     Banner, Density, EmptyState, Icon, Lang, SearchField, Severity, ThemeMode, Toasts, icons, lang, pick,
     primary_button, system, theme,
 };
+use iurefiles_engine::organize::Order;
 use iurefiles_engine::passes::ReadOptions;
 use iurefiles_engine::{
-    Answer, Ask, Command, Engine, Finder, Listing, Look, Options, Pause, Phase, Previews, Row, SourceError, Status,
-    Wake, Want,
+    Answer, Ask, Command, Engine, Finder, Listing, Look, Options, Organizer, Pause, Phase, Previews, Row, SourceError,
+    Status, Wake, Want,
 };
+use iurefiles_mcp::bridge::{self, Bridge};
 use iurefiles_media::Launch;
 use iurefiles_model::Kind;
 use iurefiles_ops::{Guard, Ops, Trash};
@@ -30,8 +32,10 @@ use serde::{Deserialize, Serialize};
 use crate::apps::Apps;
 use crate::clip::Clip;
 use crate::commands::{self, Cmd};
+use crate::organize::{Shelf, paint_dots};
 use crate::pane::{self, Rgb};
 use crate::preview::Preview;
+use crate::repeated::Copies;
 use crate::settings::SettingsPage;
 use crate::sidebar::Known;
 use crate::thumbs::Thumbs;
@@ -59,6 +63,11 @@ pub struct Core {
     pub media: Launch,
     /// Lo único que cambia archivos.
     pub ops: Ops,
+    pub org: Organizer,
+    /// Contesta a los asistentes mientras tengan permiso.
+    bridge: Option<Bridge>,
+    pub bridge_error: Option<String>,
+    own: PathBuf,
 }
 
 impl Core {
@@ -75,14 +84,33 @@ impl Core {
         let store = Arc::new(store);
         let worker = read.worker.clone();
         let op = Options { read, own: own.to_path_buf(), watch: true };
-        Ok(Self {
+        let mut me = Self {
+            org: Organizer::start(Arc::clone(&store), Arc::clone(&wake))?,
+            bridge: None,
+            bridge_error: None,
+            own: own.to_path_buf(),
             engine: Engine::start(Arc::clone(&store), op, Arc::clone(&wake))?,
             finder: Finder::start(Arc::clone(&store), Arc::clone(&wake))?,
             previews: Previews::start(Arc::clone(&store), worker, wake)?,
             store,
             media,
             ops,
-        })
+        };
+        bridge::clean(own);
+        me.sync_bridge();
+        Ok(me)
+    }
+
+    /// Abre o cierra el paso a los asistentes, según el permiso.
+    pub fn sync_bridge(&mut self) {
+        let on = self.engine.config().assistants.on;
+        if !on {
+            self.bridge = None;
+        } else if self.bridge.is_none() {
+            let r = Bridge::start(&self.store, &self.own, self.engine.allowed());
+            self.bridge_error = r.as_ref().err().map(ToString::to_string);
+            self.bridge = r.ok();
+        }
     }
 }
 
@@ -392,11 +420,24 @@ struct Found {
     total: usize,
     rows: Vec<Row>,
     took: Duration,
+    /// El grupo de cada renglón, si son archivos repetidos.
+    groups: Vec<usize>,
 }
 
 pub(crate) enum Confirm {
     Forget(PathBuf),
+    RemoveLabel(u64),
     Wipe,
+}
+
+/// Para qué se está eligiendo un archivo o una carpeta.
+#[derive(Clone, Copy)]
+pub(crate) enum Picking {
+    Folder,
+    Export,
+    Import,
+    /// El archivo que faltaba.
+    Found(u64),
 }
 
 pub(crate) struct Main {
@@ -406,8 +447,13 @@ pub(crate) struct Main {
     to_save: Arc<Mutex<Option<String>>>,
     pub index_dir: PathBuf,
     page: Page,
-    text: String,
+    pub text: String,
     pub kind: Option<Kind>,
+    /// Solo lo que tenga esta etiqueta, cliente, proyecto o contacto.
+    pub label: Option<u64>,
+    pub shelf: Shelf,
+    /// Con los archivos repetidos a la vista.
+    pub repeated: Option<Copies>,
     /// La carpeta actual. Sin nada que buscar, se enseña lo que tiene en el disco.
     pub under: Option<PathBuf>,
     pub back: Vec<Option<PathBuf>>,
@@ -442,7 +488,7 @@ pub(crate) struct Main {
     preview: Preview,
     palette: CommandPalette,
     pub toasts: Toasts,
-    picking: Option<Receiver<Option<PathBuf>>>,
+    picking: Option<(Picking, Receiver<Option<PathBuf>>)>,
     pub confirm: Option<Confirm>,
     settings: SettingsPage,
     pub wipe: bool,
@@ -491,6 +537,9 @@ impl Main {
             page: Page::Search,
             text,
             kind: None,
+            label: None,
+            shelf: Shelf::default(),
+            repeated: None,
             under: None,
             back: Vec::new(),
             fwd: Vec::new(),
@@ -532,6 +581,9 @@ impl Main {
         let status = self.core.engine.status();
         self.receive(&ctx);
         self.receive_work();
+        self.receive_org();
+        self.receive_repeated();
+        self.shelf.refresh(self.core.store.org());
         let modal = self.confirm.is_some() || self.dialog.is_some() || self.palette.is_open();
         if !modal {
             self.shortcuts(&ctx);
@@ -578,7 +630,11 @@ impl Main {
                     } else {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let indexed = self.under.as_ref().is_some_and(|u| self.is_indexed(u, &status));
-                        self.path_bar(ui, indexed);
+                        if self.repeated.is_some() {
+                            self.repeated_bar(ui);
+                        } else {
+                            self.path_bar(ui, indexed);
+                        }
                         self.results(ui, &status);
                     }
                 });
@@ -638,7 +694,7 @@ impl Main {
             let latest = |s: &Search| self.asked.as_ref().is_some_and(|(a, _, _)| a == s);
             match a {
                 Answer::Found { search, total, rows, took } if latest(&search) => {
-                    self.found(Found { search, look: None, total, rows, took });
+                    self.found(Found { search, look: None, total, rows, took, groups: Vec::new() });
                 }
                 Answer::Failed { search, error } if latest(&search) => self.error = Some(error),
                 Answer::Snippet { text, id, found } if self.shown_text() == Some(text.as_str()) => {
@@ -672,16 +728,22 @@ impl Main {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if let Some(rx) = &self.picking {
-            match rx.try_recv() {
-                Ok(dir) => {
+        if let Some((what, rx)) = &self.picking {
+            match (rx.try_recv(), *what) {
+                (Ok(None), _) | (Err(TryRecvError::Disconnected), _) => self.picking = None,
+                (Ok(Some(p)), what) => {
                     self.picking = None;
-                    if let Some(d) = dir {
-                        self.add_folder(&d);
+                    match what {
+                        Picking::Folder => self.add_folder(&p),
+                        Picking::Export => self.core.org.send(Order::Export(p)),
+                        Picking::Import => self.core.org.send(Order::Import(p)),
+                        Picking::Found(file) => {
+                            let path = p.to_string_lossy().into_owned();
+                            self.core.org.send(Order::Found { file, path });
+                        }
                     }
                 }
-                Err(TryRecvError::Disconnected) => self.picking = None,
-                Err(TryRecvError::Empty) => {}
+                (Err(TryRecvError::Empty), _) => {}
             }
         }
     }
@@ -689,7 +751,7 @@ impl Main {
     fn listed(&mut self, l: Listing) {
         let search = Search { sort: l.look.sort, ..Search::default() };
         let total = l.rows.len();
-        self.found(Found { search, look: Some(l.look), total, rows: l.rows, took: Duration::ZERO });
+        self.found(Found { search, look: Some(l.look), total, rows: l.rows, took: Duration::ZERO, groups: Vec::new() });
     }
 
     fn found(&mut self, f: Found) {
@@ -741,13 +803,14 @@ impl Main {
         self.found = Some(f);
     }
 
-    fn is_indexed(&self, p: &Path, status: &Status) -> bool {
+    pub fn is_indexed(&self, p: &Path, status: &Status) -> bool {
         status.sources.iter().any(|s| p.starts_with(&s.path))
     }
 
     /// Va a una carpeta; `None` es todo el índice.
     pub fn go(&mut self, to: Option<PathBuf>) {
         self.page = Page::Search;
+        self.leave_repeated();
         if to != self.under {
             let old = std::mem::replace(&mut self.under, to);
             self.back.push(old);
@@ -766,7 +829,7 @@ impl Main {
     fn look(&self, status: &Status) -> Option<Look> {
         let dir = self.under.clone()?;
         let searching = !self.text.trim().is_empty() || self.kind.is_some();
-        if searching && self.is_indexed(&dir, status) {
+        if self.label.is_some() || searching && self.is_indexed(&dir, status) {
             return None;
         }
         Some(Look {
@@ -799,6 +862,19 @@ impl Main {
 
     /// Pide la búsqueda si cambió lo que se quiere, o el índice.
     fn search(&mut self, status: &Status, ctx: &Context) {
+        // Buscar o filtrar algo es dejar de ver los repetidos.
+        if !self.text.trim().is_empty() || self.kind.is_some() || self.label.is_some() {
+            self.leave_repeated();
+        }
+        if let Some(c) = &mut self.repeated {
+            (self.asked, self.looked, self.reading) = (None, None, None);
+            if std::mem::take(&mut c.changed) {
+                let (rows, groups) = c.rows();
+                let search = Search { text: String::new(), limit: 0, ..Search::default() };
+                self.found(Found { search, look: None, total: rows.len(), rows, took: Duration::ZERO, groups });
+            }
+            return;
+        }
         if let Some(look) = self.look(status) {
             self.asked = None;
             self.read_folder(look, status.generation, ctx);
@@ -811,11 +887,14 @@ impl Main {
             under: self.under.as_ref().map(|u| u.to_string_lossy().into_owned()),
             sort: self.sort,
             limit: MAX_ROWS,
+            label: self.label,
+            within: None,
         };
-        if let Some((asked, generation, at)) = &self.asked
+        let generation = status.generation.wrapping_add(self.core.store.org().rev());
+        if let Some((asked, seen, at)) = &self.asked
             && *asked == want
         {
-            if *generation == status.generation {
+            if *seen == generation {
                 return;
             }
             let left = REFRESH.saturating_sub(at.elapsed());
@@ -824,7 +903,7 @@ impl Main {
                 return;
             }
         }
-        self.asked = Some((want.clone(), status.generation, Instant::now()));
+        self.asked = Some((want.clone(), generation, Instant::now()));
         self.core.finder.ask(Ask::Find(want));
     }
 
@@ -866,6 +945,11 @@ impl Main {
 
     pub fn on_settings(&self) -> bool {
         self.page == Page::Settings
+    }
+
+    /// Sale de los ajustes.
+    pub fn show_results(&mut self) {
+        self.page = Page::Search;
     }
 
     fn move_by(&mut self, step: isize) {
@@ -915,7 +999,7 @@ impl Main {
         match (c, file) {
             (Cmd::Open, Some(p)) if dir => {
                 self.text.clear();
-                self.kind = None;
+                (self.kind, self.label) = (None, None);
                 self.go(Some(p));
             }
             (Cmd::Open, Some(p)) => {
@@ -938,7 +1022,7 @@ impl Main {
             (Cmd::OnlyThisFolder, Some(p)) => self.go(p.parent().map(Path::to_path_buf)),
             (Cmd::GoToFolder, Some(p)) => {
                 self.text.clear();
-                self.kind = None;
+                (self.kind, self.label) = (None, None);
                 self.select = vec![p.to_string_lossy().into_owned()];
                 self.go(p.parent().map(Path::to_path_buf));
             }
@@ -955,6 +1039,20 @@ impl Main {
                     self.list.selection.select_all(f.rows.len(), &|i| f.rows.get(i).map_or(0, |r| r.rec.id));
                 }
             }
+            (Cmd::Assign, _) => self.ask_assign(),
+            (Cmd::NewLabel, _) => self.ask_new_label(),
+            (Cmd::SaveSearch, _) => self.ask_save_search(),
+            (Cmd::Repeated, _) => self.find_repeated(ctx),
+            (Cmd::Lost, _) => {
+                if self.shelf.now.lost > 0 {
+                    self.dialog = Some(Dialog::Lost);
+                } else {
+                    let msg = pick("Every linked file is in its place.", "Todo lo ligado está en su lugar.");
+                    self.toasts.push(Severity::Success, msg, None, 3.0);
+                }
+            }
+            (Cmd::ExportLinks, _) => self.pick(ctx, Picking::Export),
+            (Cmd::ImportLinks, _) => self.pick(ctx, Picking::Import),
             (Cmd::IndexHere, p) => {
                 if let Some(d) = p.filter(|_| dir).or_else(|| self.under.clone()) {
                     self.add_folder(&d);
@@ -1005,7 +1103,8 @@ impl Main {
             (Cmd::TogglePreview, _) => self.prefs.preview = !self.prefs.preview,
             (Cmd::ClearFilters, _) => {
                 self.text.clear();
-                (self.kind, self.sort, self.list.sort) = (None, Sort::Best, None);
+                (self.kind, self.label) = (None, None);
+                (self.sort, self.list.sort) = (Sort::Best, None);
                 self.go(None);
                 self.focus_search = true;
             }
@@ -1025,8 +1124,22 @@ impl Main {
     }
 
     pub fn pick_folder(&mut self, ctx: &Context) {
+        self.pick(ctx, Picking::Folder);
+    }
+
+    pub fn pick(&mut self, ctx: &Context, what: Picking) {
         if self.picking.is_none() {
-            self.picking = Some(desktop::pick_folder(ctx));
+            let rx = match what {
+                Picking::Folder => desktop::pick_folder(ctx),
+                Picking::Export => {
+                    let name = pick("iurefiles-links", "iurefiles-vinculos");
+                    let day = chrono::Local::now().format("%Y-%m-%d");
+                    desktop::save_file(ctx, format!("{name}-{day}.json"))
+                }
+                Picking::Import => desktop::pick_file(ctx, Some("json")),
+                Picking::Found(_) => desktop::pick_file(ctx, None),
+            };
+            self.picking = Some((what, rx));
         }
     }
 
@@ -1161,6 +1274,9 @@ impl Main {
         let left = small(left);
         let total = small(format!("{} {}", text::files(s.files), pick("indexed", "en el índice")));
         let shown = self.found.as_ref().filter(|_| self.page == Page::Search).map(|f| {
+            if !f.groups.is_empty() {
+                return small(text::files(f.total as u64));
+            }
             if f.look.is_some() {
                 let dirs = f.rows.iter().filter(|r| r.dir).count();
                 let n = (f.rows.len() - dirs) as u64;
@@ -1245,6 +1361,9 @@ impl Main {
         if let Some(e) = &self.error {
             egui::Frame::new().inner_margin(8.0).show(ui, |ui| Banner::new(Severity::Warning, e).show(ui));
         }
+        if self.repeated_empty(ui) {
+            return;
+        }
         let Some(found) = self.found.take() else { return };
         if found.rows.is_empty() && found.look.is_some() && self.text.trim().is_empty() && self.kind.is_none() {
             let r =
@@ -1271,7 +1390,7 @@ impl Main {
             };
             let action = pick("Clear search and filters", "Quitar búsqueda y filtros");
             let mut e = EmptyState::new(Icon::Search, pick("Nothing found", "No se encontró nada")).body(body);
-            if !self.text.is_empty() || self.kind.is_some() {
+            if !self.text.is_empty() || self.kind.is_some() || self.label.is_some() {
                 e = e.action(action);
             }
             if e.show(ui) {
@@ -1281,7 +1400,9 @@ impl Main {
             return;
         }
         self.wheel_zoom(ui);
-        match self.prefs.view {
+        // En miniaturas no se distinguirían los grupos.
+        let view = if found.groups.is_empty() { self.prefs.view } else { View::List };
+        match view {
             View::List => self.list_ui(ui, &found),
             View::Grid => {
                 let act = crate::grid::show(
@@ -1291,7 +1412,7 @@ impl Main {
                     &mut self.list,
                     (&mut self.thumbs, &self.core.previews),
                     &mut self.apps,
-                    &self.clip,
+                    (&self.clip, &self.shelf.now),
                 );
                 self.note_dir(&found.rows);
                 self.after(ui, act.open, act.menu);
@@ -1345,6 +1466,7 @@ impl Main {
         }
         let (snippets, finder, apps, clip) = (&mut self.snippets, &self.core.finder, &mut self.apps, &self.clip);
         let (thumbs, previews) = (&mut self.thumbs, &self.core.previews);
+        let org = Arc::clone(&self.shelf.now);
         let pointer = ctx.pointer_hover_pos();
         let mut under = None;
         let rows = &found.rows;
@@ -1373,6 +1495,9 @@ impl Main {
                 |row| {
                     let Some(r) = rows.get(row.index) else { return };
                     let c = *row.colors();
+                    if found.groups.get(row.index).is_some_and(|g| g % 2 == 1) && !row.selected {
+                        row.painter().rect_filled(row.rect, 0.0, theme::blend(c.surface, c.text.gamma_multiply(0.05)));
+                    }
                     if pointer.is_some_and(|p| row.rect.contains(p)) {
                         under = Some((row.index, row.rect));
                     }
@@ -1386,6 +1511,8 @@ impl Main {
                     }
                     let name = r.name();
                     let cell = row.cell(COL_NAME);
+                    let used = paint_dots(row.painter(), cell, &org, &r.path);
+                    let cell = cell.with_max_x(cell.right() - used);
                     let id = r.rec.id;
                     let snippet = if searching {
                         let known = snippets.entry(id).or_insert_with(|| {
@@ -1414,8 +1541,10 @@ impl Main {
                             row.describe(s);
                         }
                         // Lo cortado se ve apagado hasta que se pega.
-                        None if clip.is_cut(&r.path) => row.text_muted(COL_NAME, name),
-                        None => row.text(COL_NAME, name),
+                        None => {
+                            let ink = if clip.is_cut(&r.path) { c.text_muted } else { c.text };
+                            row.text_in(cell, Align::Min, name, theme::body_font(&ctx), ink);
+                        }
                     }
                     let folder = match (looking, r.dir) {
                         (false, _) => short_folder(&r.path, &sources),
@@ -1443,7 +1572,7 @@ impl Main {
         {
             let id = out.response.id.with(("datos", r.rec.id));
             ui.interact(rect.intersect(out.response.rect), id, egui::Sense::hover())
-                .on_hover_ui_at_pointer(|ui| crate::details::tip(ui, r, &mut self.apps));
+                .on_hover_ui_at_pointer(|ui| crate::details::tip(ui, r, &mut self.apps, &org));
         }
         if let Some((col, dir)) = sorted {
             // Fecha y tamaño empiezan por lo más nuevo y lo más grande, que es lo que se busca.
@@ -1488,7 +1617,7 @@ impl Main {
                 let groups: [&[Cmd]; 4] = [
                     &[Cmd::Open, Cmd::Reveal, Cmd::GoToFolder, Cmd::OnlyThisFolder],
                     &[Cmd::Cut, Cmd::Copy, Cmd::Paste, Cmd::CopyPath],
-                    &[Cmd::Rename, Cmd::Trash],
+                    &[Cmd::Assign, Cmd::Rename, Cmd::Trash],
                     &[Cmd::NewFolder, Cmd::SelectAll, Cmd::Undo, Cmd::IndexHere],
                 ];
                 let mut any = false;
@@ -1542,8 +1671,17 @@ impl Main {
             return;
         };
         let text = self.shown_text().unwrap_or_default().to_string();
-        if let Some(c) = self.preview.show(ui, &row, &text, &self.core, &mut self.apps, &mut self.prefs.volume) {
+        let cmd = self.preview.show(ui, &row, &text, &self.core, &mut self.apps, &mut self.prefs.volume);
+        if let Some(c) = cmd {
             self.run(&ui.ctx().clone(), c);
+        }
+        if let Some(l) = self.preview.label.take()
+            && self.label != Some(l)
+        {
+            self.text.clear();
+            self.kind = None;
+            self.go(None);
+            self.label = Some(l);
         }
     }
 
@@ -1569,11 +1707,27 @@ impl Main {
                 ),
                 pick("Remove", "Quitar"),
             ),
+            Confirm::RemoveLabel(id) => {
+                let name = self.shelf.now.labels.get(id).map(|l| l.name.clone()).unwrap_or_default();
+                let n = self.shelf.now.counts.get(id).copied().unwrap_or(0);
+                (
+                    pick("Delete it?", "¿Borrarla?"),
+                    format!(
+                        "«{name}» · {}\n\n{}",
+                        text::files(n),
+                        pick(
+                            "It is removed from everything that has it. Your files are not touched.",
+                            "Se quita de todo lo que la tiene. Tus archivos no se tocan."
+                        )
+                    ),
+                    pick("Delete", "Borrar"),
+                )
+            }
             Confirm::Wipe => (
                 pick("Delete the whole index?", "¿Borrar todo el índice?"),
                 pick(
-                    "The text, thumbnails, folder list and preferences are deleted, along with their key. Your files are not touched.",
-                    "Se borran el texto, las miniaturas, la lista de carpetas y las preferencias, junto con su llave. Tus archivos no se tocan.",
+                    "The text, thumbnails, folder list, preferences, tags and links are deleted, along with their key. Tags and links cannot be rebuilt: export them first if you want to keep them. Your files are not touched.",
+                    "Se borran el texto, las miniaturas, la lista de carpetas, las preferencias, las etiquetas y los vínculos, junto con su llave. Las etiquetas y los vínculos no se pueden rehacer: expórtalos antes si quieres conservarlos. Tus archivos no se tocan.",
                 )
                 .to_string(),
                 pick("Delete everything", "Borrar todo"),
@@ -1599,6 +1753,7 @@ impl Main {
                     }
                     self.core.engine.send(Command::Forget(p));
                 }
+                Some(Confirm::RemoveLabel(id)) => self.core.org.send(Order::RemoveLabel(id)),
                 Some(Confirm::Wipe) => self.wipe = true,
                 None => {}
             }

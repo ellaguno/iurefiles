@@ -2862,11 +2862,14 @@ dependencies = [
  "iurefiles-crypt",
  "iurefiles-engine",
  "iurefiles-extract",
+ "iurefiles-mcp",
  "iurefiles-media",
+ "iurefiles-model",
  "iurefiles-store",
  "iurefiles-ui",
  "keyring",
  "redb",
+ "serde_json",
  "tempfile",
 ]
 
@@ -2916,6 +2919,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -2943,6 +2947,19 @@ dependencies = [
  "ttf-parser",
  "two-face",
  "zip",
+]
+
+[[package]]
+name = "iurefiles-mcp"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "getrandom 0.2.17",
+ "iurefiles-engine",
+ "iurefiles-model",
+ "iurefiles-store",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2982,7 +2999,9 @@ name = "iurefiles-scan"
 version = "0.2.0"
 dependencies = [
  "ignore",
+ "iurefiles-model",
  "tempfile",
+ "winapi-util",
 ]
 
 [[package]]
@@ -3013,6 +3032,7 @@ dependencies = [
  "iurefficient-ui",
  "iurefiles-engine",
  "iurefiles-extract",
+ "iurefiles-mcp",
  "iurefiles-media",
  "iurefiles-model",
  "iurefiles-ops",

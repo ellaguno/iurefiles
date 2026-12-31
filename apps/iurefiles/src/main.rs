@@ -1,11 +1,13 @@
 //! IureFiles: encuentra tus archivos por nombre y contenido, sin moverlos de donde están, y los ordena cuando se lo pides.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod assistant;
 mod key;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use iurefficient_ui::window::WindowChrome;
 use iurefficient_ui::{lang, pick};
@@ -26,13 +28,29 @@ struct Computer {
     test_key: Option<String>,
 }
 
+/// Lo que dura abierto el índice mientras contesta a un asistente, con holgura.
+const SHORT_USE: Duration = Duration::from_secs(4);
+
+impl Computer {
+    fn key(&self) -> Result<StoreKey, Blocked> {
+        match &self.test_key {
+            Some(h) => StoreKey::from_hex(h).ok_or_else(|| Blocked::Other(format!("{KEY_VAR} no es una llave"))),
+            None => key::get(Store::exists(&self.dir)),
+        }
+    }
+}
+
 impl Host for Computer {
     fn open(&self, wake: Wake) -> Result<Core, Blocked> {
-        let key = match &self.test_key {
-            Some(h) => StoreKey::from_hex(h).ok_or_else(|| Blocked::Other(format!("{KEY_VAR} no es una llave")))?,
-            None => key::get(Store::exists(&self.dir))?,
+        let key = self.key()?;
+        let limit = Instant::now() + SHORT_USE;
+        let store = loop {
+            match Store::create(&self.dir, Some(&key)).map_err(blocked) {
+                // Quizá solo lo tiene un asistente mientras contesta.
+                Err(Blocked::InUse) if Instant::now() < limit => std::thread::sleep(Duration::from_millis(50)),
+                r => break r?,
+            }
         };
-        let store = Store::create(&self.dir, Some(&key)).map_err(blocked)?;
         let program = std::env::current_exe().map_err(other)?;
         let read = ReadOptions::new(WorkerCommand { program: program.clone(), args: vec!["lector".into()] });
         let media = Launch { program, args: vec!["reproductor".into()] };
@@ -103,7 +121,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some("--help" | "-h") => {
-            println!("{}", pick("Usage: iurefiles [--search TEXT]", "Uso: iurefiles [--buscar TEXTO]"));
+            println!("{}", pick("Usage: iurefiles [--search TEXT | --mcp]", "Uso: iurefiles [--buscar TEXTO | --mcp]"));
             return ExitCode::SUCCESS;
         }
         _ => {}
@@ -120,7 +138,14 @@ fn main() -> ExitCode {
         eprintln!("{}", pick("Your data folder was not found.", "No se encontró tu carpeta de datos."));
         return ExitCode::FAILURE;
     };
-    let host = Arc::new(Computer { dir, test_key: std::env::var(KEY_VAR).ok() });
+    let computer = Computer { dir, test_key: std::env::var(KEY_VAR).ok() };
+    if first.as_deref() == Some("--mcp") {
+        return match assistant::serve(&computer) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
+    let host = Arc::new(computer);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("IureFiles")
         .with_app_id("iurefiles")

@@ -6,6 +6,7 @@
 //! Orden de escritura: primero tantivy, luego redb. Si el proceso muere entre los dos, redb todavía
 //! dice «pendiente» y el archivo se vuelve a leer; nunca queda un archivo dado por leído sin su texto.
 
+pub mod org;
 mod query;
 
 use std::collections::hash_map::Entry;
@@ -30,6 +31,7 @@ use tantivy::tokenizer::{
 use tantivy::{DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
 
 pub use iurefiles_crypt::StoreKey;
+pub use org::Org;
 pub use query::QueryError;
 
 const FILES: TableDefinition<u64, &[u8]> = TableDefinition::new("files");
@@ -37,7 +39,10 @@ const META: TableDefinition<&str, &str> = TableDefinition::new("meta");
 /// id → (mtime del archivo, imagen).
 const THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs");
 const FILES_FILE: &str = "archivos.redb";
+/// id → (fecha, tamaño, SHA-256 del contenido). Se puede rehacer, como las miniaturas.
+const PRINTS: TableDefinition<u64, (i64, u64, &str)> = TableDefinition::new("prints");
 const THUMBS_FILE: &str = "miniaturas.redb";
+const ORG_FILE: &str = "vinculos.redb";
 const CACHE_TAG: &str = "CACHEDIR.TAG";
 const CACHE_TAG_BODY: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# Índice de IureFiles: se puede rehacer.\n";
 /// Si cambia, el índice anterior se rechaza y hay que rehacerlo.
@@ -132,6 +137,10 @@ pub struct Search {
     pub kinds: Vec<Kind>,
     /// Solo lo que cuelga de esta carpeta.
     pub under: Option<String>,
+    /// Solo lo que cuelga de alguna de estas: lo que un asistente tiene permiso de ver.
+    pub within: Option<Vec<String>>,
+    /// Solo lo que tiene esta etiqueta, cliente, proyecto o contacto.
+    pub label: Option<u64>,
     pub sort: Sort,
     pub limit: usize,
 }
@@ -153,6 +162,7 @@ pub struct Store {
     index: Index,
     reader: IndexReader,
     f: Fields,
+    org: Org,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -206,6 +216,7 @@ impl Store {
                 None => Database::create(p)?,
             })
         };
+        let org = Org::open(db(ORG_FILE, keys.as_ref().map(|k| &k.links))?)?;
         let thumbs = db(THUMBS_FILE, keys.as_ref().map(|k| &k.thumbs))?;
         let db = db(FILES_FILE, keys.as_ref().map(|k| &k.records))?;
         let tx = db.begin_write()?;
@@ -214,6 +225,7 @@ impl Store {
         tx.commit()?;
         let tx = thumbs.begin_write()?;
         tx.open_table(THUMBS)?;
+        tx.open_table(PRINTS)?;
         tx.commit()?;
         let (schema, f) = schema();
         let text = dir.join("texto");
@@ -224,7 +236,33 @@ impl Store {
         };
         index.tokenizers().register(TOKENIZER, analyzer());
         let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
-        Ok(Self { dir: dir.to_path_buf(), db, thumbs, index, reader, f })
+        Ok(Self { dir: dir.to_path_buf(), db, thumbs, index, reader, f, org })
+    }
+
+    /// Etiquetas, vínculos y búsquedas guardadas.
+    pub fn org(&self) -> &Org {
+        &self.org
+    }
+
+    /// Huella guardada de un archivo, si no ha cambiado.
+    pub fn print(&self, id: u64, rec: &FileRecord) -> Result<Option<String>> {
+        let tx = self.thumbs.begin_read()?;
+        let t = tx.open_table(PRINTS)?;
+        Ok(t.get(id)?.and_then(|v| {
+            let (at, size, print) = v.value();
+            (at == rec.mtime && size == rec.size).then(|| print.to_string())
+        }))
+    }
+
+    pub fn set_prints(&self, all: &[(u64, i64, u64, String)]) -> Result<()> {
+        let tx = self.thumbs.begin_write()?;
+        {
+            let mut t = tx.open_table(PRINTS)?;
+            for (id, mtime, size, print) in all {
+                t.insert(id, (*mtime, *size, print.as_str()))?;
+            }
+        }
+        Ok(tx.commit()?)
     }
 
     /// ¿Hay un índice en `dir`, aunque no se pueda abrir?
@@ -239,8 +277,11 @@ impl Store {
         }
         // La marca va al final: si algo falla a la mitad, se puede repetir.
         fs::remove_dir_all(dir.join("texto")).or_else(ignore_missing)?;
-        for f in [FILES_FILE, THUMBS_FILE, MARKER_FILE, CACHE_TAG, MARK] {
+        for f in [FILES_FILE, THUMBS_FILE, ORG_FILE, MARKER_FILE, CACHE_TAG, MARK] {
             fs::remove_file(dir.join(f)).or_else(ignore_missing)?;
+        }
+        for f in ["puente.json", "puente.sock"] {
+            let _ = fs::remove_file(dir.join(f));
         }
         // Si el usuario guardó algo más ahí, la carpeta se queda.
         let _ = fs::remove_dir(dir);
@@ -321,16 +362,24 @@ impl Store {
 
     /// Busca. Devuelve cuántos archivos hay en total y los `limit` mejores.
     pub fn find(&self, s: &Search) -> Result<Results> {
-        let mut an = analyzer();
+        let (mut an, org) = (analyzer(), self.org.now());
         let mut all: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         let bare = s.text.trim().is_empty();
-        all.push((Occur::Must, if bare { Box::new(AllQuery) } else { query::parse(&s.text, &self.f, &mut an)? }));
+        all.push((Occur::Must, if bare { Box::new(AllQuery) } else { query::parse(&s.text, &self.f, &mut an, &org)? }));
         if !s.kinds.is_empty() {
             let any = s.kinds.iter().map(|k| (Occur::Should, query::exact(self.f.kind, k.id()))).collect();
             all.push((Occur::Must, Box::new(ConstScoreQuery::new(Box::new(BooleanQuery::new(any)), 0.0))));
         }
         if let Some(u) = &s.under {
             all.push((Occur::Must, Box::new(ConstScoreQuery::new(query::exact(self.f.under, u), 0.0))));
+        }
+        if let Some(w) = &s.within {
+            // Sin ninguna carpeta permitida, esto no encuentra nada.
+            let any = w.iter().map(|u| (Occur::Should, query::exact(self.f.under, u))).collect();
+            all.push((Occur::Must, Box::new(ConstScoreQuery::new(Box::new(BooleanQuery::new(any)), 0.0))));
+        }
+        if let Some(l) = s.label {
+            all.push((Occur::Must, query::with_ids(self.f.id, org.ids_of(l), 0.0)));
         }
         let q = BooleanQuery::new(all);
         let searcher = self.reader.searcher();
@@ -512,9 +561,10 @@ impl Writer<'_> {
         if !self.removes.is_empty() {
             let tx = self.store.thumbs.begin_write()?;
             {
-                let mut t = tx.open_table(THUMBS)?;
+                let (mut t, mut p) = (tx.open_table(THUMBS)?, tx.open_table(PRINTS)?);
                 for id in self.removes.drain(..) {
                     t.remove(id)?;
+                    p.remove(id)?;
                 }
             }
             tx.commit()?;

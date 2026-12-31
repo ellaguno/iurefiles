@@ -8,6 +8,8 @@ use iurefficient_ui::{Density, Icon, ThemeMode, icons, pick, primary_button, sec
 use iurefiles_engine::{Command, Config, Status};
 
 use crate::app::{Confirm, Main, Prefs, folder_name};
+use crate::assistants::Panel;
+use crate::commands::Cmd;
 use crate::pane::Rgb;
 use crate::{desktop, text};
 
@@ -34,6 +36,7 @@ pub struct SettingsPage {
     /// Las fuentes instaladas y la del escritorio; se buscan al abrir los ajustes.
     fonts: Option<(Vec<String>, Option<String>)>,
     dragged_pct: Option<u32>,
+    assistants: Panel,
 }
 
 impl SettingsPage {
@@ -63,6 +66,8 @@ impl SettingsPage {
                 m.core.engine.send(Command::SpareBattery(spare));
             }
             self.look(ui, m);
+            links(ui, m);
+            self.assistants.show(ui, m, &config);
             privacy(ui, m);
         });
         close
@@ -357,6 +362,32 @@ impl SettingsPage {
             one(pick("Preview", "Vista previa"), &mut p.preview_color);
         });
     }
+}
+
+fn links(ui: &mut Ui, m: &mut Main) {
+    let c = theme::colors(ui);
+    ui.add_space(16.0);
+    section_label(ui, pick("Tags and links", "Etiquetas y vínculos"));
+    ui.label(pick(
+        "They are kept encrypted next to the index, never inside your files. An exported file is not encrypted: keep it somewhere safe.",
+        "Se guardan cifrados junto al índice, nunca dentro de tus archivos. Un archivo exportado no va cifrado: guárdalo en un lugar seguro.",
+    ));
+    ui.add_space(4.0);
+    let ctx = ui.ctx().clone();
+    ui.horizontal(|ui| {
+        for cmd in [Cmd::ExportLinks, Cmd::ImportLinks] {
+            if ui.button(cmd.label()).clicked() {
+                m.run(&ctx, cmd);
+            }
+        }
+        let lost = m.shelf.now.lost;
+        if lost > 0 {
+            let t = format!("{} {}", text::count(lost), pick("not found", "sin encontrar"));
+            if ui.link(RichText::new(t).color(c.warning)).clicked() {
+                m.run(&ctx, Cmd::Lost);
+            }
+        }
+    });
 }
 
 fn privacy(ui: &mut Ui, m: &mut Main) {

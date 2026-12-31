@@ -4,6 +4,7 @@ use egui::{Align2, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use iurefficient_ui::list::ListState;
 use iurefficient_ui::theme;
 use iurefiles_engine::{Previews, Row};
+use iurefiles_store::org::State;
 
 use crate::clip::Clip;
 use crate::kinds;
@@ -27,7 +28,7 @@ pub fn show(
     list: &mut ListState,
     (thumbs, previews): (&mut Thumbs, &Previews),
     apps: &mut crate::apps::Apps,
-    clip: &Clip,
+    (clip, org): (&Clip, &State),
 ) -> Action {
     let c = theme::colors(ui);
     let side = SIDES.get(zoom).copied().unwrap_or(150.0);
@@ -127,6 +128,7 @@ pub fn show(
                     }
                 }
             }
+            crate::organize::paint_dots(&p, Rect::from_min_size(rect.min, vec2(side, 20.0)), org, &r.path);
             let name = r.name();
             let ink = if clip.is_cut(&r.path) { c.text_muted } else { c.text };
             let mut job = egui::text::LayoutJob::simple(name.into(), theme::small_font(ui.ctx()), ink, side - 8.0);
@@ -137,7 +139,7 @@ pub fn show(
             p.galley(pos2(rect.center().x, pic.bottom() + 6.0), g, ink);
             let a = ui.interact(rect, body.with(i), Sense::hover());
             a.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, name));
-            a.on_hover_ui(|ui| crate::details::tip(ui, r, apps));
+            a.on_hover_ui(|ui| crate::details::tip(ui, r, apps, org));
         }
         act.menu = Some(resp);
     });

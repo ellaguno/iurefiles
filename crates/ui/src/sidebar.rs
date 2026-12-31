@@ -116,7 +116,7 @@ impl Main {
             let mut go: Option<Option<PathBuf>> = None;
 
             if self.section(ui, "carpetas", pick("Folders", "Carpetas")) {
-                let all = self.under.is_none();
+                let all = self.under.is_none() && self.repeated.is_none();
                 if side_row(ui, |p, r, i, a| icons::paint(p, r, Icon::Inbox, i, a), pick("All", "Todas"), s.files, all)
                     .clicked()
                 {
@@ -150,6 +150,8 @@ impl Main {
                     self.pick_folder(&ui.ctx().clone());
                 }
             }
+            self.label_sections(ui, s);
+            self.organize_section(ui);
             if self.section(ui, "lugares", pick("Places", "Lugares")) {
                 let mine = |p: &Path| s.sources.iter().any(|s| s.path == p);
                 for (p, id, icon) in self.known.personal.iter().filter(|(p, _, _)| !mine(p)) {
@@ -204,6 +206,7 @@ impl Main {
                     if (n > 0 || on)
                         && side_row(ui, |p, r, i, a| kinds::paint(p, r, k, i, a), text::kind_label(k), n, on).clicked()
                     {
+                        self.leave_repeated();
                         self.kind = (!on).then_some(k);
                     }
                 }
@@ -225,7 +228,7 @@ impl Main {
     }
 
     /// El título de una sección, que la pliega. Devuelve si está abierta.
-    fn section(&mut self, ui: &mut Ui, id: &str, name: &str) -> bool {
+    pub(crate) fn section(&mut self, ui: &mut Ui, id: &str, name: &str) -> bool {
         let open = !self.prefs.collapsed.iter().any(|c| c == id);
         let c = pane::colors(ui);
         if ui.cursor().top() > ui.max_rect().top() + 1.0 {
@@ -262,8 +265,13 @@ fn kind_row(ui: &mut Ui, label: &str, k: Kind, on: bool) -> egui::Response {
     row(ui, &|p, r, i, a| kinds::paint(p, r, k, i, a), label, None, on)
 }
 
+/// Renglón con su propio icono.
+pub(crate) fn paint_icon(ui: &mut Ui, icon: Paint<'_>, label: &str, on: bool) -> egui::Response {
+    row(ui, icon, label, None, on)
+}
+
 /// Renglón con su cuenta en gris a la derecha.
-fn side_row(
+pub(crate) fn side_row(
     ui: &mut Ui,
     icon: impl Fn(&egui::Painter, egui::Rect, egui::Color32, egui::Color32),
     label: &str,

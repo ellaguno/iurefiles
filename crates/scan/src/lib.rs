@@ -6,6 +6,7 @@ use std::time::UNIX_EPOCH;
 
 use ignore::WalkBuilder;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use iurefiles_model::FileId;
 
 /// Exclusiones del usuario, con la sintaxis de `.gitignore`.
 pub const IGNORE_FILE: &str = ".iurefilesignore";
@@ -37,6 +38,8 @@ pub struct Found {
     pub mtime: i64,
     /// Leer el contenido lo descargaría.
     pub remote: bool,
+    /// En Windows hay que abrir cada archivo para saberlo: se deja para cuando haga falta ([`file_id`]).
+    pub node: Option<FileId>,
 }
 
 #[derive(Debug, Default)]
@@ -137,7 +140,8 @@ pub fn scan(root: &Path, skip: &[PathBuf], exclude: &[String]) -> Scan {
         }
         let mtime = mtime(&meta);
         let remote = only_online(&meta) || entry.path().parent().is_some_and(|p| mounts.is_remote(p));
-        out.files.push(Found { path: entry.into_path(), size: meta.len(), mtime, remote });
+        let node = node_of(&meta);
+        out.files.push(Found { path: entry.into_path(), size: meta.len(), mtime, remote, node });
     }
     out
 }
@@ -145,6 +149,39 @@ pub fn scan(root: &Path, skip: &[PathBuf], exclude: &[String]) -> Scan {
 /// Última modificación, en milisegundos desde 1970.
 pub fn mtime(meta: &std::fs::Metadata) -> i64 {
     meta.modified().ok().map(millis).unwrap_or(0)
+}
+
+/// Lo que distingue a este archivo de otro, aunque cambien de nombre.
+pub fn file_id(path: &Path) -> Option<FileId> {
+    let meta = std::fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
+    #[cfg(windows)]
+    {
+        // Abrir un archivo que solo está en la nube podría descargarlo.
+        if only_online(&meta) {
+            return None;
+        }
+        let f = winapi_util::Handle::from_path(path).ok()?;
+        let i = winapi_util::file::information(&f).ok()?;
+        Some(FileId { dev: i.volume_serial_number(), ino: i.file_index(), born: born(&meta) })
+    }
+    #[cfg(not(windows))]
+    node_of(&meta)
+}
+
+#[cfg(unix)]
+fn node_of(meta: &std::fs::Metadata) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    Some(FileId { dev: meta.dev(), ino: meta.ino(), born: born(meta) })
+}
+
+#[cfg(not(unix))]
+fn node_of(_: &std::fs::Metadata) -> Option<FileId> {
+    None
+}
+
+fn born(meta: &std::fs::Metadata) -> Option<i64> {
+    let d = meta.created().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(d.as_nanos()).ok().filter(|n| *n > 0)
 }
 
 /// ¿Está en una unidad de red? Solo en Linux se sabe.
