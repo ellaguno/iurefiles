@@ -2,14 +2,21 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
-## Sin publicar
+## 0.4.0
+
+Tus archivos, organizados por cliente y proyecto sin moverlos de donde están.
 
 - **Etiquetas, clientes, proyectos y contactos** (Ctrl+T). Siguen a su archivo aunque cambie de nombre o de lugar
   fuera de IureFiles; con dudas, pregunta. Se buscan con `cliente:`, `etiqueta:`, `sin:vinculo`…
 - **Búsquedas guardadas** (Ctrl+S) en la barra lateral.
 - **Archivos repetidos**, por su contenido, con un botón para elegir las copias.
 - **Exportar e importar** etiquetas y vínculos.
-- **Búsqueda para asistentes de IA** (MCP): de solo lectura, apagada por omisión y con permiso por carpeta.
+- **Búsqueda para asistentes de IA** (MCP): de solo lectura, apagada por omisión y con permiso por carpeta. Se
+  enciende en Ajustes, y ahí queda anotado lo que consultaron.
+- El **mapa de tamaños** también se filtra por cliente o etiqueta, y Esc quita ese filtro.
+
+Las etiquetas y los vínculos se guardan cifrados junto al índice, nunca dentro de tus archivos. Lo que exportas no va
+cifrado. No hace falta volver a indexar.
 
 ## 0.3.0
 
