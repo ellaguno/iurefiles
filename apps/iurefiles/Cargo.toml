@@ -1,6 +1,6 @@
 [package]
 name = "iurefiles"
-description = "Encuentra archivos por nombre y contenido, sin moverlos"
+description = "Encuentra archivos por nombre y contenido, y los ordena cuando se lo pides"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -46,8 +46,9 @@ priority = "optional"
 depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1, xdg-utils"
 recommends = "gnome-keyring | kwalletmanager, xdg-desktop-portal, pipewire-bin | pulseaudio-utils | alsa-utils"
 extended-description = """\
-Busca en tus carpetas por nombre, tipo, fecha o contenido, sin mover ni modificar \
-los archivos. Todo ocurre en el equipo y el índice se guarda cifrado."""
+Busca en tus carpetas por nombre, tipo, fecha o contenido. También crea carpetas, \
+renombra, copia, mueve y envía a la papelera, solo cuando se lo pides y con deshacer. \
+Todo ocurre en el equipo y el índice se guarda cifrado."""
 assets = [
     ["target/release/iurefiles", "usr/bin/", "755"],
     ["../../packaging/linux/iurefiles.desktop", "usr/share/applications/", "644"],

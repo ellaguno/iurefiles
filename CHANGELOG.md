@@ -2,7 +2,9 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
-## Sin publicar
+## 0.2.0
+
+Ahora IureFiles también ordena tus archivos y muestra los documentos de Office. Es temprana y solo para Linux x64.
 
 - **Ordena tus archivos:** carpeta nueva, renombrar, copiar, mover y enviar a la papelera, solo cuando lo pides.
   Nada se borra ni se sobrescribe sin preguntar, y todo se deshace con Ctrl+Z.
