@@ -71,10 +71,36 @@ un tipo deja solo ese. Usa la misma búsqueda: `despues:2026 tipo:video` tambié
 - Lo que no se alcanzaría a ver se junta en «archivos pequeños».
 - Siguiente paso posible: recorrer cualquier carpeta o el disco entero al momento, con lo oculto y el espacio libre.
 
+## Páginas HTML
+
+Hoy se ve su texto. Para verlas como página no hace falta un navegador, basta con un motor que las dibuje:
+
+| | Blitz 0.3.0-beta.8 | Servo 0.9 |
+|---|---|---|
+| Qué es | HTML y CSS a imagen, sin JavaScript | Un motor de navegador completo |
+| Licencia | MIT o Apache-2.0 | MPL-2.0 |
+| Madurez | Beta; sus autores lo llaman experimental | Versión cada mes |
+| Rust que pide | 1.96 (aquí se usa 1.95) | 1.88 |
+| Cómo iría | Dentro de IureFiles, en el proceso aislado | Complemento opcional, que habría que bajar |
+
+Se probó Blitz con un programa aparte, dibujando por procesador una hoja de 1000 × 1300:
+
+- El programa suelto pesa 19 MB. Dentro de IureFiles sería menos, porque comparten piezas; falta medirlo.
+- De 12 páginas que ya estaban en el equipo de pruebas, todas salieron en menos de un segundo, con 22 a 154 MB.
+- No ejecutó los scripts ni abrió conexiones: la imagen remota de la prueba no se pidió.
+- Fallas vistas: no dibujó las rayas entre los renglones de una tabla, y las páginas que se arman con JavaScript
+  salen vacías o a medias.
+- Una tabla de 40 000 renglones tardó 2.9 s y usó 677 MB. Un archivo malicioso, con 60 000 `<div>` anidados, no
+  terminó en 40 s; el límite de 20 s del proceso aislado lo cortaría y quedaría el texto.
+
+Recomendación: Blitz, con el texto como respaldo y un botón para abrir la página en el navegador. Servo solo si
+después hacen falta páginas con JavaScript. No se midió ni se probó.
+
 ## Lo que falta, por orden de utilidad
 
 | Qué | Con qué | Esfuerzo |
 |---|---|---|
+| Páginas HTML dibujadas | `blitz` (ver arriba); subir a Rust 1.96 | Medio |
 | Oír los MIDI | `rustysynth` y un banco de sonidos (de 6 a 30 MB, con licencia por elegir) | Medio |
 | Buscar dentro de los comprimidos por nombre | La lista ya se lee; hay que guardarla en el índice | Medio |
 | Contenido de AppImage, Snap y SquashFS | Un lector en Rust (`backhand`) | Bajo |
