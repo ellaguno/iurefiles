@@ -21,6 +21,8 @@ use iurefiles_ui::{Blocked, Core, FilesApp, Homes, Host, Trash};
 const WORKER: &str = r#"while read -r l; do
     p=$(echo "$l" | sed 's/.*"path":"\([^"]*\)".*/\1/')
     case "$l" in
+    *'dibujo.html"'*'"picture":'*) echo '{"Ok":{"data":"iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAAAAABawyK/AAAAEElEQVR4nGP4z8DwnwFEAAAT9gP9uKbxygAAAABJRU5ErkJggg==","pages":1}}'; continue ;;
+    *'"picture":'*) echo '{"Err":"sin contenido"}'; continue ;;
     *'.xlsx"'*'"view":true'*|*'"view":true'*'.xlsx"'*) echo "{\"Ok\":$(cat "$p")}"; continue ;;
     *'_minuta.md"'*'"view":true'*|*'"view":true'*'_minuta.md"'*)
         echo "{\"Ok\":{\"kind\":\"Markdown\",\"text\":\"\",\"blocks\":[{\"kind\":\"Parrafo\",\"text\":\"$(cat "$p")\"}]}}"; continue ;;
@@ -520,6 +522,22 @@ fn agrandar_ver_datos_y_quitar_carpeta() {
     h.get_by_label("Quitar").click();
     until(&mut h, "Papeles (2)", false);
     assert!(docs.join("a.txt").exists());
+}
+
+/// Una página web se ve dibujada, con su código a un clic; si no se puede, queda el código.
+#[test]
+fn pagina_web() {
+    let files = [("dibujo.html", "<b>hola</b>"), ("programa.html", "<i>nada</i>")];
+    let (_d, _docs, mut h) = with_folder(&files);
+    click_row(&mut h, "dibujo.html");
+    until(&mut h, "Dibujada aquí", true);
+    h.get_by_label("Código").click();
+    until(&mut h, "Dibujada aquí", false);
+    h.get_by_label("Página").click();
+    until(&mut h, "Dibujada aquí", true);
+    click_row(&mut h, "programa.html");
+    until(&mut h, "No se puede dibujar aquí", true);
+    assert!(h.query_by_label("Página").is_none());
 }
 
 /// El renglón de una lista que empieza así.
