@@ -49,7 +49,8 @@ priority = "optional"
 depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1, xdg-utils"
 recommends = "gnome-keyring | kwalletmanager, xdg-desktop-portal, pipewire-bin | pulseaudio-utils | alsa-utils"
 extended-description = """\
-Busca en tus carpetas por nombre, tipo, fecha o contenido. También crea carpetas, \
+Busca en tus carpetas por nombre, tipo, fecha o contenido, y liga los archivos a \
+etiquetas, clientes y proyectos. También crea carpetas, \
 renombra, copia, mueve y envía a la papelera, solo cuando se lo pides y con deshacer. \
 Todo ocurre en el equipo y el índice se guarda cifrado."""
 assets = [

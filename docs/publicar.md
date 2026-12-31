@@ -31,4 +31,5 @@ release que no sea preliminar. Los paquetes se pueden armar en local:
 cargo build --release -p iurefiles && packaging/linux/empaquetar.sh
 ```
 
-Windows y macOS llegan en la fase 2 del [plan](plan.md).
+Cada corrida de CI también deja un ejecutable de Windows y una app de macOS para probar. No van en las
+releases hasta tener certificados con que firmarlos.
