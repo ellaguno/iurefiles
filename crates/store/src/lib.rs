@@ -37,9 +37,10 @@ pub use query::{NameFilter, QueryError, Understood, understood};
 const FILES: TableDefinition<u64, &[u8]> = TableDefinition::new("files");
 const META: TableDefinition<&str, &str> = TableDefinition::new("meta");
 /// id → (mtime del archivo, imagen).
-const THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs2");
+const THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs3");
 /// Las de antes no conocían todos los formatos de ahora: se rehacen.
-const OLD_THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs");
+const OLD_THUMBS: [TableDefinition<u64, (i64, &[u8])>; 2] =
+    [TableDefinition::new("thumbs"), TableDefinition::new("thumbs2")];
 const FILES_FILE: &str = "archivos.redb";
 /// id → (fecha, tamaño, SHA-256 del contenido). Se puede rehacer, como las miniaturas.
 const PRINTS: TableDefinition<u64, (i64, u64, &str)> = TableDefinition::new("prints");
@@ -258,10 +259,12 @@ impl Store {
 
     /// Borra lo que dejaron versiones anteriores. Puede tardar: nunca al abrir.
     pub fn tidy(&self) -> Result<()> {
-        if self.thumbs.begin_read()?.open_table(OLD_THUMBS).is_ok() {
-            let tx = write(&self.thumbs)?;
-            tx.delete_table(OLD_THUMBS)?;
-            tx.commit()?;
+        for old in OLD_THUMBS {
+            if self.thumbs.begin_read()?.open_table(old).is_ok() {
+                let tx = write(&self.thumbs)?;
+                tx.delete_table(old)?;
+                tx.commit()?;
+            }
         }
         Ok(())
     }

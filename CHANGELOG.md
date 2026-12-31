@@ -2,6 +2,17 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
+## 0.5.0
+
+Las páginas HTML se ven como páginas, sin abrir el navegador.
+
+- **Páginas HTML dibujadas** en la vista previa y en las miniaturas, con su código a un clic. Usa los estilos e
+  imágenes guardados junto a la página, como los que deja «Guardar página completa».
+- **Aislada:** no ejecuta JavaScript, no se conecta a la red y no abre nada fuera de la carpeta de la página.
+- Las páginas que se arman con JavaScript no se pueden dibujar: se avisa y se muestra su código.
+
+Al abrir esta versión se rehacen las miniaturas. La descarga crece unos 9 MB por el motor que dibuja las páginas.
+
 ## 0.4.1
 
 Se usa desde que se abre, y el mapa de tamaños estrena aspecto.
