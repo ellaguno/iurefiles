@@ -84,15 +84,15 @@ fn lay_out(path: &Path) -> Res<Sheet> {
     if too_deep(&html) {
         return Err(bad("demasiado anidada para dibujarla"));
     }
-    let dir = path.parent().and_then(|d| d.canonicalize().ok());
-    let base = dir.as_ref().and_then(|d| Url::from_directory_path(d).ok()).map(String::from);
+    let net = path.parent().and_then(|d| Beside::new(d, MAX_BESIDE));
+    let base = net.as_ref().map(|n| n.base.to_string());
+    let net = net.map(|n| Arc::new(n) as Arc<dyn NetProvider>);
     let size = |w| Viewport::new(w, HEIGHT, 1.0, ColorScheme::Light);
-    let net = Arc::new(Beside { dir, left: AtomicU64::new(MAX_BESIDE) });
     let parse = |html: &str| {
         let config = DocumentConfig {
             viewport: Some(size(WIDTH)),
             base_url: base.clone(),
-            net_provider: Some(Arc::clone(&net) as Arc<dyn NetProvider>),
+            net_provider: net.clone(),
             font_ctx: Some(fonts()),
             ..DocumentConfig::default()
         };
@@ -230,7 +230,11 @@ fn fonts() -> FontContext {
 /// Da a la página lo que lleva dentro (`data:`) y los archivos de su carpeta, como la que deja «Guardar
 /// página completa». A todo lo demás contesta que no.
 struct Beside {
-    dir: Option<PathBuf>,
+    base: Url,
+    /// La carpeta, escrita como salen las rutas de una dirección, y a dónde lleva en realidad. En Windows no
+    /// se escriben igual: `C:\Papeles` y `\\?\C:\Papeles`.
+    dir: PathBuf,
+    real: PathBuf,
     /// Bytes que aún puede leer.
     left: AtomicU64,
 }
@@ -251,19 +255,25 @@ impl NetProvider for Beside {
 }
 
 impl Beside {
+    fn new(dir: &Path, left: u64) -> Option<Self> {
+        let real = dir.canonicalize().ok()?;
+        let base = Url::from_directory_path(&real).ok()?;
+        let dir = base.to_file_path().ok()?;
+        Some(Self { base, dir, real, left: AtomicU64::new(left) })
+    }
+
     fn read(&self, url: &Url) -> Option<Vec<u8>> {
-        let dir = self.dir.as_deref()?;
         // En Windows, `file://equipo/…` sale a la red con solo preguntar si existe: primero se mira el texto.
         if url.host_str().is_some_and(|h| !h.is_empty()) {
             return None;
         }
         let path = url.to_file_path().ok()?;
-        let inside = path.strip_prefix(dir).ok()?;
+        let inside = path.strip_prefix(&self.dir).ok()?;
         if !inside.components().all(|c| matches!(c, Component::Normal(_))) {
             return None;
         }
         // Y luego a dónde llevan sus enlaces.
-        let real = path.canonicalize().ok().filter(|p| p.starts_with(dir))?;
+        let real = path.canonicalize().ok().filter(|p| p.starts_with(&self.real))?;
         let meta = std::fs::metadata(&real).ok().filter(std::fs::Metadata::is_file)?;
         if iurefiles_model::only_online(&meta) {
             return None;
@@ -376,11 +386,11 @@ mod tests {
             std::os::unix::fs::symlink("/dev/zero", dir.join("cero.png")).unwrap();
             assert!(at(&dir, "<p>hola<img src=cero.png>", 0).is_ok());
         }
-        let b = Beside { dir: dir.canonicalize().ok(), left: AtomicU64::new(MAX_BESIDE) };
+        let b = Beside::new(&dir, MAX_BESIDE).unwrap();
         assert_eq!(b.read(&Url::parse("file://equipo/dentro/a.png").unwrap()), None);
         // El tope es de todos juntos.
         std::fs::write(dir.join("b.bin"), [0; 60]).unwrap();
-        let b = Beside { left: AtomicU64::new(100), ..b };
+        let b = Beside::new(&dir, 100).unwrap();
         let u = Url::from_file_path(dir.canonicalize().unwrap().join("b.bin")).unwrap();
         assert_eq!(b.read(&u).map(|v| v.len()), Some(60));
         assert_eq!(b.read(&u), None);
