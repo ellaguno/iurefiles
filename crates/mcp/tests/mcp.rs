@@ -152,7 +152,10 @@ fn buscar_y_leer() {
     ] {
         assert!(matches!(call(&s, &allowed, tool, &args), Err(Failure::Params(_))), "{tool} {args}");
     }
-    assert!(matches!(call(&s, &allowed, "buscar_archivos", &json!({"consulta": "antes:ayer"})), Err(Failure::Tool(_))));
+    assert!(matches!(
+        call(&s, &allowed, "buscar_archivos", &json!({"consulta": "antes:nunca"})),
+        Err(Failure::Tool(_))
+    ));
 }
 
 /// Con la ventana abierta: por el puente, y solo con la clave.

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use iurefiles_model::{FileRecord, Kind, Status};
-use iurefiles_store::{Sort, Store};
+use iurefiles_store::{NameFilter, Sort, Store};
 
 use crate::{Row, Wake};
 
@@ -57,7 +57,7 @@ pub fn list(store: Arc<Store>, look: Look, wake: Wake) -> Receiver<Result<Listin
 
 fn read(store: &Store, look: Look) -> Result<Listing, String> {
     let remote = look.remote || iurefiles_scan::is_remote(&look.dir);
-    let filter = look.filter.trim().to_lowercase();
+    let mut filter = NameFilter::new(&look.filter);
     let (mut rows, mut cut) = (Vec::new(), false);
     for e in std::fs::read_dir(&look.dir).map_err(|e| e.to_string())? {
         let Ok(e) = e else { continue };
@@ -69,14 +69,15 @@ fn read(store: &Store, look: Look) -> Result<Listing, String> {
         {
             meta = m;
         }
-        if !look.hidden && is_hidden(&name, &meta) || !filter.is_empty() && !name.to_lowercase().contains(&filter) {
+        if !look.hidden && is_hidden(&name, &meta) {
             continue;
         }
         let path = e.path();
         let dir = meta.is_dir();
         let ext = if dir { String::new() } else { iurefiles_scan::ext_of(&path) };
         let kind = Kind::of_ext(&ext);
-        if look.kind.is_some_and(|k| dir || k != kind) {
+        let mtime = iurefiles_scan::mtime(&meta);
+        if look.kind.is_some_and(|k| dir || k != kind) || !filter.fits(&name, &ext, mtime) {
             continue;
         }
         if rows.len() == MAX_ENTRIES {
@@ -88,7 +89,7 @@ fn read(store: &Store, look: Look) -> Result<Listing, String> {
         let rec = FileRecord {
             id: outside(&path),
             size: if dir { 0 } else { meta.len() },
-            mtime: iurefiles_scan::mtime(&meta),
+            mtime,
             ext,
             kind,
             status: if remote { Status::Remoto } else { Status::SoloNombre },

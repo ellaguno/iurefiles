@@ -4,6 +4,8 @@
 //! lectura ocurre en otro proceso ([`worker`]) y quien indexa solo habla con él ([`pool`]).
 //! Aquí nunca se abre un archivo para escribir.
 
+pub mod card;
+mod graphic;
 mod hyphens;
 mod iureocr;
 mod office;

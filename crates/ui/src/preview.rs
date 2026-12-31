@@ -40,6 +40,15 @@ struct Body {
 }
 
 #[derive(Default)]
+enum Drawing {
+    #[default]
+    No,
+    Asked,
+    Ready(TextureHandle),
+    Failed(String),
+}
+
+#[derive(Default)]
 pub struct Preview {
     /// Archivo a la vista y su fecha.
     file: Option<(u64, i64)>,
@@ -62,6 +71,8 @@ pub struct Preview {
     asked_doc: bool,
     /// Hoja a la vista de un libro.
     sheet: usize,
+    /// La escena dibujada por Blender, si se pidió.
+    drawing: Drawing,
     /// El usuario eligió la pestaña para este archivo.
     chose: bool,
     /// El usuario aceptó descargarlo de la red para verlo.
@@ -84,6 +95,17 @@ impl Preview {
             Ok(None) => self.asked = None,
             Err(_) => self.error = true,
         }
+    }
+
+    pub fn drawn(&mut self, ctx: &Context, id: u64, image: Result<Option<Image>, String>) {
+        if self.file.is_none_or(|f| f.0 != id) {
+            return;
+        }
+        self.drawing = match image {
+            Ok(Some(i)) => Drawing::Ready(texture(ctx, "escena", &i)),
+            Ok(None) => Drawing::No,
+            Err(e) => Drawing::Failed(e),
+        };
     }
 
     pub fn body(&mut self, text: &str, id: u64, body: String, marks: Marks, cut: bool) {
@@ -193,6 +215,7 @@ impl Preview {
         let text = has_text(row) || !d.view.text.is_empty();
         match d.view.kind {
             ViewKind::Markdown | ViewKind::Documento if text => Some(pick("Formatted", "Con formato")),
+            ViewKind::Ficha if has_text(row) => Some(pick("Card", "Ficha")),
             ViewKind::Hoja if text => Some(pick("Table", "Tabla")),
             _ => None,
         }
@@ -316,6 +339,25 @@ impl Preview {
             ViewKind::Binario => {
                 if let Some(d) = &self.doc {
                     d.binary(ui);
+                }
+            }
+            ViewKind::Ficha if self.tabs(row).is_some() && self.on_text(row, query) => {
+                self.text_ui(ui, row, query, core, settled);
+            }
+            ViewKind::Ficha => {
+                let Some(d) = &mut self.doc else { return };
+                let blend = d.view.format.as_deref() == Some("blend");
+                let drawn = if let Drawing::Ready(t) = &self.drawing { Some(t.clone()) } else { None };
+                let state = &self.drawing;
+                let mut ask = false;
+                d.card(ui, drawn, |ui| {
+                    if blend {
+                        ask = blender_ui(ui, state);
+                    }
+                });
+                if ask {
+                    self.drawing = Drawing::Asked;
+                    core.previews.ask(&row.path, &row.rec, Want::Blender);
                 }
             }
             ViewKind::Texto => self.text_ui(ui, row, query, core, settled),
@@ -518,6 +560,36 @@ impl Preview {
             self.jump = false;
         }
     }
+}
+
+/// Dibujar la escena puede tardar: solo si se pide. Devuelve si se pidió.
+fn blender_ui(ui: &mut Ui, state: &Drawing) -> bool {
+    let c = theme::colors(ui);
+    let mut ask = false;
+    ui.vertical_centered(|ui| match state {
+        Drawing::Ready(_) => {}
+        Drawing::Asked => {
+            ui.add(egui::Spinner::new());
+            let wait = pick("Blender is drawing it (one minute at most)…", "Blender la está dibujando (a lo más un minuto)…");
+            ui.label(RichText::new(wait).color(c.text_muted));
+        }
+        Drawing::No | Drawing::Failed(_) if iurefiles_engine::blender().is_none() => {
+            let why = pick("With Blender installed, the scene can be drawn here.", "Con Blender instalado, la escena se puede dibujar aquí.");
+            ui.label(RichText::new(why).color(c.text_muted));
+        }
+        s => {
+            if let Drawing::Failed(e) = s {
+                ui.label(RichText::new(format!("{} {e}.", pick("It could not be drawn:", "No se pudo dibujar:"))).color(c.text_muted));
+            }
+            let tip = pick(
+                "One quick frame, without lights or materials. It stops after a minute, and the scripts in the file do not run.",
+                "Un cuadro rápido, sin luces ni materiales. Se detiene al minuto, y los guiones del archivo no se ejecutan.",
+            );
+            ask = ui.button(pick("Draw with Blender", "Dibujar con Blender")).on_hover_text(tip).clicked();
+        }
+    });
+    ui.add_space(6.0);
+    ask
 }
 
 /// Lo buscado, con las posiciones del texto que se muestra: el del índice conserva los saltos de Windows.

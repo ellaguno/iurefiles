@@ -200,6 +200,12 @@ impl Main {
                 }
             }
             if s.kinds.values().any(|n| *n > 0) && self.section(ui, "tipos", pick("Types", "Tipos")) {
+                let n = s.kinds.values().sum();
+                let all = self.kind.is_none();
+                let icon = |p: &_, r, i, a| icons::paint(p, r, Icon::Inbox, i, a);
+                if side_row(ui, icon, pick("All types", "Todos los tipos"), n, all).clicked() {
+                    self.kind = None;
+                }
                 for k in Kind::ALL {
                     let n = s.kinds.get(&k).copied().unwrap_or(0);
                     let on = self.kind == Some(k);

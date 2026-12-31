@@ -43,7 +43,7 @@ pub fn list() -> Value {
         {
             "name": "buscar_archivos",
             "title": "Buscar archivos",
-            "description": "Search the user's local files by name, content, type, date and the user's own labels, clients, projects and contacts. Every word must match; words of 4+ letters also match as prefixes; accents and case are ignored. Operators (Spanish or English): tipo:pdf, nombre:x, carpeta:x, contenido:x, antes:2026-03, despues:2026-01-15, etiqueta:x, cliente:x, proyecto:x, contacto:x, sin:vinculo, \"exact phrase\", -exclude. Use few keywords in the language of the documents, not a full question. Returns ids for leer_archivo. Only folders the user allowed are searched.",
+            "description": "Search the user's local files by name, content, type, date and the user's own labels, clients, projects and contacts. Every word must match; words of 4+ letters also match as prefixes; accents and case are ignored. Operators (Spanish or English): tipo:pdf, nombre:x, carpeta:x, contenido:x, antes:2026-03, despues:2026-01-15, tamaño:>10mb, etiqueta:x, cliente:x, proyecto:x, contacto:x, sin:vinculo, \"exact phrase\", -exclude. Use few keywords in the language of the documents, not a full question. Returns ids for leer_archivo. Only folders the user allowed are searched.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

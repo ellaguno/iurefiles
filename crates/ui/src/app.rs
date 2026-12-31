@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::apps::Apps;
 use crate::clip::Clip;
 use crate::commands::{self, Cmd};
+use crate::map::MapView;
 use crate::organize::{Shelf, paint_dots};
 use crate::pane::{self, Rgb};
 use crate::preview::Preview;
@@ -324,6 +325,8 @@ pub enum View {
     #[default]
     List,
     Grid,
+    /// Cuánto ocupa cada archivo.
+    Map,
 }
 
 /// Lado del icono en la lista. Desde el segundo caben miniaturas.
@@ -341,6 +344,7 @@ pub struct Prefs {
     /// Tamaño de los archivos en cada vista: índices de [`LIST_ICONS`] y [`crate::grid::SIDES`].
     pub list_zoom: usize,
     pub grid_zoom: usize,
+    pub map_by_kind: bool,
     pub preview: bool,
     /// Como la escribe [`FontChoice::key`].
     pub font: String,
@@ -368,6 +372,7 @@ impl Default for Prefs {
             view: View::List,
             list_zoom: 0,
             grid_zoom: GRID_ZOOM,
+            map_by_kind: false,
             preview: true,
             font: FontChoice::Bundled.key(),
             text_pct: 100,
@@ -418,6 +423,8 @@ struct Found {
     search: Search,
     look: Option<Look>,
     total: usize,
+    /// Cuántos habría sin filtros.
+    wide: usize,
     rows: Vec<Row>,
     took: Duration,
     /// El grupo de cada renglón, si son archivos repetidos.
@@ -448,6 +455,9 @@ pub(crate) struct Main {
     pub index_dir: PathBuf,
     page: Page,
     pub text: String,
+    /// Lo que se entendió de una búsqueda.
+    pub understood: (String, iurefiles_store::Understood),
+    pub map: MapView,
     pub kind: Option<Kind>,
     /// Solo lo que tenga esta etiqueta, cliente, proyecto o contacto.
     pub label: Option<u64>,
@@ -536,6 +546,8 @@ impl Main {
             index_dir,
             page: Page::Search,
             text,
+            understood: Default::default(),
+            map: MapView::default(),
             kind: None,
             label: None,
             shelf: Shelf::default(),
@@ -693,8 +705,8 @@ impl Main {
         while let Ok(a) = self.core.finder.answers.try_recv() {
             let latest = |s: &Search| self.asked.as_ref().is_some_and(|(a, _, _)| a == s);
             match a {
-                Answer::Found { search, total, rows, took } if latest(&search) => {
-                    self.found(Found { search, look: None, total, rows, took, groups: Vec::new() });
+                Answer::Found { search, total, wide, rows, took } if latest(&search) => {
+                    self.found(Found { search, look: None, total, wide, rows, took, groups: Vec::new() });
                 }
                 Answer::Failed { search, error } if latest(&search) => self.error = Some(error),
                 Answer::Snippet { text, id, found } if self.shown_text() == Some(text.as_str()) => {
@@ -709,6 +721,7 @@ impl Main {
                 Want::Thumb => self.thumbs.put(ctx, r.id, r.mtime, r.image),
                 Want::Page { page, px } => self.preview.image(ctx, r.id, page, px, r.image),
                 Want::View => self.preview.doc(r.id, r.view, r.photos, r.image.is_err()),
+                Want::Blender => self.preview.drawn(ctx, r.id, r.image),
                 Want::Text => self.preview.loose_text(r.id, r.text, r.image.is_err()),
             }
         }
@@ -751,7 +764,8 @@ impl Main {
     fn listed(&mut self, l: Listing) {
         let search = Search { sort: l.look.sort, ..Search::default() };
         let total = l.rows.len();
-        self.found(Found { search, look: Some(l.look), total, rows: l.rows, took: Duration::ZERO, groups: Vec::new() });
+        let (look, took) = (Some(l.look), Duration::ZERO);
+        self.found(Found { search, look, total, wide: total, rows: l.rows, took, groups: Vec::new() });
     }
 
     fn found(&mut self, f: Found) {
@@ -860,6 +874,23 @@ impl Main {
         self.reading = Some(iurefiles_engine::list(Arc::clone(&self.core.store), want, wake));
     }
 
+    fn wanted(&self) -> Search {
+        Search {
+            text: self.text.clone(),
+            kinds: self.kind.into_iter().collect(),
+            under: self.under.as_ref().map(|u| u.to_string_lossy().into_owned()),
+            sort: self.sort,
+            limit: MAX_ROWS,
+            label: self.label,
+            within: None,
+        }
+    }
+
+    /// Los repetidos son siempre una lista, aunque la vista elegida sea el mapa.
+    pub(crate) fn on_map(&self) -> bool {
+        self.prefs.view == View::Map && self.repeated.is_none()
+    }
+
     /// Pide la búsqueda si cambió lo que se quiere, o el índice.
     fn search(&mut self, status: &Status, ctx: &Context) {
         // Buscar o filtrar algo es dejar de ver los repetidos.
@@ -871,7 +902,15 @@ impl Main {
             if std::mem::take(&mut c.changed) {
                 let (rows, groups) = c.rows();
                 let search = Search { text: String::new(), limit: 0, ..Search::default() };
-                self.found(Found { search, look: None, total: rows.len(), rows, took: Duration::ZERO, groups });
+                let total = rows.len();
+                self.found(Found { search, look: None, total, wide: total, rows, took: Duration::ZERO, groups });
+            }
+            return;
+        }
+        if self.on_map() {
+            if self.page == Page::Search {
+                let want = Search { sort: Sort::Best, ..self.wanted() };
+                self.ask_map(want, status, ctx);
             }
             return;
         }
@@ -881,15 +920,7 @@ impl Main {
             return;
         }
         (self.looked, self.reading) = (None, None);
-        let want = Search {
-            text: self.text.clone(),
-            kinds: self.kind.into_iter().collect(),
-            under: self.under.as_ref().map(|u| u.to_string_lossy().into_owned()),
-            sort: self.sort,
-            limit: MAX_ROWS,
-            label: self.label,
-            within: None,
-        };
+        let want = self.wanted();
         let generation = status.generation.wrapping_add(self.core.store.org().rev());
         if let Some((asked, seen, at)) = &self.asked
             && *asked == want
@@ -913,6 +944,9 @@ impl Main {
 
     /// El archivo elegido.
     pub fn current(&self) -> Option<&Row> {
+        if self.on_map() {
+            return self.map.picked.as_ref();
+        }
         let rows = &self.found.as_ref()?.rows;
         let s = &self.list.selection;
         // Entre varios, el último que se tocó.
@@ -925,8 +959,15 @@ impl Main {
 
     /// Las rutas de todo lo elegido, en el orden de la lista.
     fn chosen_paths(&self) -> Vec<String> {
+        if self.on_map() {
+            return self.map.picked.iter().map(|r| r.path.clone()).collect();
+        }
         let rows = self.found.iter().flat_map(|f| &f.rows);
         rows.filter(|r| self.list.selection.is_selected(r.rec.id)).map(|r| r.path.clone()).collect()
+    }
+
+    fn chosen_count(&self) -> usize {
+        if self.on_map() { usize::from(self.map.picked.is_some()) } else { self.list.selection.len() }
     }
 
     pub fn chosen(&self) -> Vec<PathBuf> {
@@ -976,6 +1017,19 @@ impl Main {
         {
             self.run(ctx, Cmd::Up);
         }
+        // egui ya le quitó el foco a la búsqueda. Esc quita primero lo buscado y luego el tipo.
+        if self.page == Page::Search
+            && !ctx.text_edit_focused()
+            && !ctx.any_popup_open()
+            && (self.kind.is_some() || self.label.is_some() || !self.text.is_empty())
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            if self.text.is_empty() {
+                (self.kind, self.label) = (None, None);
+            }
+            self.text.clear();
+            self.focus_search = true;
+        }
         // En la búsqueda vacía no hay texto que cambiar: la tecla es para los archivos.
         let typing = self.page != Page::Search || ctx.text_edit_focused() && !self.text.is_empty();
         self.clip_keys(ctx, typing);
@@ -1024,6 +1078,9 @@ impl Main {
                 self.text.clear();
                 (self.kind, self.label) = (None, None);
                 self.select = vec![p.to_string_lossy().into_owned()];
+                if self.prefs.view == View::Map {
+                    self.prefs.view = View::List;
+                }
                 self.go(p.parent().map(Path::to_path_buf));
             }
             (Cmd::Open | Cmd::Reveal | Cmd::CopyPath | Cmd::OnlyThisFolder | Cmd::GoToFolder, None) => {}
@@ -1088,11 +1145,16 @@ impl Main {
             }
             (Cmd::ViewList, _) => self.prefs.view = View::List,
             (Cmd::ViewGrid, _) => self.prefs.view = View::Grid,
+            (Cmd::ViewMap, _) => {
+                self.leave_repeated();
+                self.prefs.view = View::Map;
+            }
             (Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset, _) => {
                 let p = &mut self.prefs;
                 let (z, n, normal) = match p.view {
                     View::List => (&mut p.list_zoom, LIST_ICONS.len(), 0),
                     View::Grid => (&mut p.grid_zoom, crate::grid::SIDES.len(), GRID_ZOOM),
+                    View::Map => return,
                 };
                 *z = match c {
                     Cmd::ZoomIn => (*z + 1).min(n - 1),
@@ -1166,7 +1228,7 @@ impl Main {
         let ctx = ui.ctx().clone();
         let mut run = None;
         let mut button = |ui: &mut Ui, c: Cmd, on: bool| {
-            let r = icons::icon_button(ui, c.icon(), &c.tip(&ctx), true);
+            let r = kinds::cmd_button(ui, c);
             if on {
                 let line = r.rect.shrink2(vec2(6.0, 0.0));
                 ui.painter().hline(
@@ -1183,6 +1245,7 @@ impl Main {
         crate::settings::quick_menu(ui, &mut self.prefs);
         button(ui, Cmd::TogglePreview, self.prefs.preview);
         ui.add_space(6.0);
+        button(ui, Cmd::ViewMap, self.prefs.view == View::Map);
         button(ui, Cmd::ViewGrid, self.prefs.view == View::Grid);
         button(ui, Cmd::ViewList, self.prefs.view == View::List);
         if let Some(c) = run {
@@ -1273,7 +1336,12 @@ impl Main {
         };
         let left = small(left);
         let total = small(format!("{} {}", text::files(s.files), pick("indexed", "en el índice")));
-        let shown = self.found.as_ref().filter(|_| self.page == Page::Search).map(|f| {
+        let map = self
+            .map
+            .total()
+            .filter(|_| self.on_map())
+            .map(|(n, bytes)| small(format!("{} · {}", text::files(n), text::size(bytes))));
+        let shown = self.found.as_ref().filter(|_| map.is_none() && self.page == Page::Search).map(|f| {
             if !f.groups.is_empty() {
                 return small(text::files(f.total as u64));
             }
@@ -1291,6 +1359,7 @@ impl Main {
             };
             small(format!("{n} {what}{some} · {:.0} ms", f.took.as_secs_f64() * 1000.0))
         });
+        let shown = map.filter(|_| self.page == Page::Search).or(shown);
         ui.horizontal(|ui| {
             let busy = self.progress_ui(ui);
             if !busy {
@@ -1358,8 +1427,16 @@ impl Main {
     }
 
     fn results(&mut self, ui: &mut Ui, status: &Status) {
-        if let Some(e) = &self.error {
+        let more =
+            self.found.as_ref().filter(|f| f.search.text == self.text).map_or(0, |f| f.wide - f.total.min(f.wide));
+        self.filters(ui, if self.on_map() { 0 } else { more });
+        let error = if self.on_map() { &self.map.error } else { &self.error };
+        if let Some(e) = error {
             egui::Frame::new().inner_margin(8.0).show(ui, |ui| Banner::new(Severity::Warning, e).show(ui));
+        }
+        if self.on_map() {
+            self.map_ui(ui);
+            return;
         }
         if self.repeated_empty(ui) {
             return;
@@ -1388,13 +1465,25 @@ impl Main {
             } else {
                 pick("Try fewer words or remove filters.", "Prueba con menos palabras o quita filtros.")
             };
-            let action = pick("Clear search and filters", "Quitar búsqueda y filtros");
-            let mut e = EmptyState::new(Icon::Search, pick("Nothing found", "No se encontró nada")).body(body);
+            let hidden = found.wide > 0 && found.look.is_none();
+            let (body, action) = if hidden {
+                let n = text::count(found.wide as u64);
+                (
+                    format!(
+                        "{} {n}.",
+                        pick("Without the filters there are results:", "Sin los filtros sí hay resultados:")
+                    ),
+                    pick("Search everything", "Buscar en todo"),
+                )
+            } else {
+                (body.into(), pick("Clear search and filters", "Quitar búsqueda y filtros"))
+            };
+            let mut e = EmptyState::new(Icon::Search, pick("Nothing found", "No se encontró nada")).body(&body);
             if !self.text.is_empty() || self.kind.is_some() || self.label.is_some() {
                 e = e.action(action);
             }
             if e.show(ui) {
-                self.run(&ui.ctx().clone(), Cmd::ClearFilters);
+                if hidden { self.search_everywhere() } else { self.run(&ui.ctx().clone(), Cmd::ClearFilters) }
             }
             self.found = Some(found);
             return;
@@ -1403,7 +1492,7 @@ impl Main {
         // En miniaturas no se distinguirían los grupos.
         let view = if found.groups.is_empty() { self.prefs.view } else { View::List };
         match view {
-            View::List => self.list_ui(ui, &found),
+            View::List | View::Map => self.list_ui(ui, &found),
             View::Grid => {
                 let act = crate::grid::show(
                     ui,
@@ -1603,7 +1692,7 @@ impl Main {
 
     /// Abrir con doble clic y el menú contextual, iguales en las dos vistas. Va con los resultados
     /// fuera de `self`, así que el comando se ejecuta en el cuadro siguiente si los necesita.
-    fn after(&mut self, ui: &Ui, open: bool, menu: Option<egui::Response>) {
+    pub(crate) fn after(&mut self, ui: &Ui, open: bool, menu: Option<egui::Response>) {
         let mut cmd = open.then_some(Cmd::Open);
         self.list_id = menu.as_ref().map(|r| r.id);
         if let Some(r) = menu {
@@ -1612,7 +1701,7 @@ impl Main {
                 self.select.clear();
             }
             let looking = self.look(&self.core.engine.status()).is_some();
-            let (dir, n, here) = (self.menu_on_dir, self.list.selection.len(), self.under.is_some());
+            let (dir, n, here) = (self.menu_on_dir && !self.on_map(), self.chosen_count(), self.under.is_some());
             r.context_menu(|ui| {
                 let groups: [&[Cmd]; 4] = [
                     &[Cmd::Open, Cmd::Reveal, Cmd::GoToFolder, Cmd::OnlyThisFolder],
@@ -1651,7 +1740,7 @@ impl Main {
     }
 
     fn preview_ui(&mut self, ui: &mut Ui) {
-        let n = self.list.selection.len();
+        let n = self.chosen_count();
         if n > 1 {
             let rows = self.found.iter().flat_map(|f| &f.rows).filter(|r| self.list.selection.is_selected(r.rec.id));
             let (mut dirs, mut bytes) = (0u64, 0);

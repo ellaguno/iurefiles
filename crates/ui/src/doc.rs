@@ -11,6 +11,7 @@ use iurefiles_engine::Image;
 use iurefiles_extract::view::{Block, BlockKind, Cell, Sheet, Span, View, ViewKind, cell, class, letters, style};
 use iurefiles_store::Marks;
 
+use crate::card::{self, CardUi};
 use crate::{kinds, thumbs};
 
 /// Letras de un renglón que se dibujan: un JSON sin saltos es uno solo de medio millón.
@@ -32,6 +33,7 @@ pub struct Doc {
     photos: Vec<Photo>,
     /// Dónde empieza cada columna de la hoja `.0`, en letras.
     columns: (usize, Vec<f32>),
+    card: Option<CardUi>,
 }
 
 enum Photo {
@@ -52,7 +54,9 @@ impl Doc {
         }
         let heights = vec![None; view.blocks.len()];
         let photos = photos.into_iter().map(|p| p.map_or(Photo::None, Photo::Waiting)).collect();
+        let card = view.card.as_deref().map(CardUi::new);
         Self {
+            card,
             view,
             lines,
             widest: widest.min(MAX_ROW),
@@ -69,6 +73,9 @@ impl Doc {
         if v.kind == ViewKind::Binario {
             let what = v.format.as_deref().map(|f| format!(" · {}", format_label(f))).unwrap_or_default();
             return format!("{}{what}", pick("Binary", "Binario"));
+        }
+        if v.kind == ViewKind::Ficha {
+            return card::label(v.format.as_deref().unwrap_or_default()).into();
         }
         if v.kind == ViewKind::Documento {
             return "Word".into();
@@ -219,6 +226,16 @@ impl Doc {
             self.columns = (*at, std::iter::once(0.0).chain(each).collect());
         }
         grid(ui, s, &self.columns.1, *at, &c);
+    }
+
+    /// `drawn`: una imagen mejor que la del archivo.
+    pub fn card(&mut self, ui: &mut Ui, drawn: Option<TextureHandle>, more: impl FnOnce(&mut Ui)) {
+        let own = self.photos.first_mut().and_then(|p| p.get(ui.ctx()));
+        let v = &self.view;
+        if let (Some(u), Some(c)) = (&self.card, v.card.as_deref()) {
+            let format = v.format.as_deref().unwrap_or_default();
+            u.show(ui, c, format, drawn.or(own).as_ref(), v.cut, more);
+        }
     }
 
     /// El aviso de un binario, en lugar de su contenido.

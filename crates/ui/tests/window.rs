@@ -142,12 +142,16 @@ fn recorrido_completo() {
     until(&mut h, "2 resultados", true);
     h.get_by_label("Hojas de cálculo (1)").click();
     until(&mut h, "No se encontró nada", true);
-    h.get_by_label("Quitar búsqueda y filtros").click();
+    // Lo que esconde un filtro se dice, y se quita sin volver a escribir.
+    until(&mut h, "Sin los filtros sí hay resultados: 2.", true);
+    h.get_by_label("Buscar en todo").click();
+    until(&mut h, "2 resultados", true);
+    h.key_press(Key::Escape);
     until(&mut h, "3 resultados", true);
 
     // Un operador mal escrito se explica.
-    type_in(&mut h, "antes:ayer");
-    until(&mut h, "ayer", true);
+    type_in(&mut h, "antes:nunca");
+    until(&mut h, "nunca", true);
 
     // Borrar todo deja la ventana como el primer día, y los archivos intactos.
     h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Comma);
@@ -522,6 +526,23 @@ fn etiquetas_clientes_y_repetidos() {
     h.key_press(Key::Enter);
     until(&mut h, "Acme · Papeles", true);
 
+    // El mapa también se queda con lo de la etiqueta, y los repetidos salen en lista desde él.
+    h.key_press_modifiers(ctrl, Key::Num3);
+    until(&mut h, "1 archivo · ", true);
+    h.get_by_label("Archivos repetidos").click();
+    until(&mut h, "1 grupo", true);
+    until(&mut h, "Mapa de tamaños", false);
+    h.key_press_modifiers(ctrl, Key::Num3);
+    until(&mut h, "3 archivos · ", true);
+    h.key_press_modifiers(ctrl, Key::Num1);
+    h.get_by_label("Acme (1)").click();
+    until(&mut h, "1 resultado", true);
+    // Con Esc se quita, como cualquier filtro.
+    h.key_press(Key::Escape);
+    until(&mut h, "3 resultados", true);
+    h.get_by_label("Acme (1)").click();
+    until(&mut h, "1 resultado", true);
+
     // El archivo cambia de nombre y de lugar por fuera, y su cliente va con él.
     fs::create_dir(docs.join("2026")).unwrap();
     fs::rename(docs.join("contrato.txt"), docs.join("2026/firmado.txt")).unwrap();
@@ -591,10 +612,54 @@ fn permiso_para_asistentes() {
     h.step();
     h.key_press(Key::Space);
     until(&mut h, "Todavía ninguna carpeta", false);
-    assert_eq!(total(ask()), Some(1));
+    // El permiso vale ya; el texto puede tardar un poco en leerse.
+    let start = Instant::now();
+    while total(ask()) != Some(1) {
+        assert!(start.elapsed() < Duration::from_secs(20), "el asistente no ve la carpeta permitida");
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
     h.get_by_label_contains(on).focus();
     h.step();
     h.key_press(Key::Space);
     until(&mut h, "Cómo conectarlo", false);
     assert!(ask().is_none());
+}
+
+#[test]
+fn mapa_y_palabras_de_tipo() {
+    let big = "x".repeat(40_000);
+    let (_d, _docs, mut h) =
+        with_folder(&[("v/a.mp4", &big), ("v/Enya.OrinocoFlow.mid", "MThd"), ("t/nota.txt", "hola")]);
+    let ctrl = egui::Modifiers::COMMAND;
+    // Se busca por su tipo con palabras, y se dice qué se entendió.
+    h.key_press_modifiers(ctrl, Key::F);
+    h.step();
+    type_in(&mut h, "todos los archivos midi");
+    until(&mut h, "Solo: .mid", true);
+    until(&mut h, "1 resultado", true);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+
+    // El tipo se quita desde su propia etiqueta, desde «Todos los tipos» o con Esc.
+    h.get_by_label("Audio (1)").click();
+    until(&mut h, "Quitar el filtro: Audio", true);
+    h.get_by_label("Quitar el filtro: Audio").click();
+    until(&mut h, "Quitar el filtro: Audio", false);
+    h.get_by_label("Video (1)").click();
+    until(&mut h, "Quitar el filtro: Video", true);
+    h.get_by_label("Todos los tipos (3)").click();
+    until(&mut h, "Quitar el filtro: Video", false);
+
+    h.key_press_modifiers(ctrl, Key::Num3);
+    until(&mut h, "Mapa de tamaños", true);
+    until(&mut h, "3 archivos · 40 KB", true);
+    h.get_by_label("Por tipo").click();
+    until(&mut h, "Video 40 KB", true);
+    // El archivo grande ocupa casi todo: un clic en medio lo elige.
+    let at = h.get_by_label("Mapa de tamaños").rect().center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.drop_at(at);
+    until(&mut h, "a.mp4", true);
 }

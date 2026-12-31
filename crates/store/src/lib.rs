@@ -32,12 +32,14 @@ use tantivy::{DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, 
 
 pub use iurefiles_crypt::StoreKey;
 pub use org::Org;
-pub use query::QueryError;
+pub use query::{NameFilter, QueryError, Understood, understood};
 
 const FILES: TableDefinition<u64, &[u8]> = TableDefinition::new("files");
 const META: TableDefinition<&str, &str> = TableDefinition::new("meta");
 /// id → (mtime del archivo, imagen).
-const THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs");
+const THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs2");
+/// Las de antes no conocían todos los formatos de ahora: se rehacen.
+const OLD_THUMBS: TableDefinition<u64, (i64, &[u8])> = TableDefinition::new("thumbs");
 const FILES_FILE: &str = "archivos.redb";
 /// id → (fecha, tamaño, SHA-256 del contenido). Se puede rehacer, como las miniaturas.
 const PRINTS: TableDefinition<u64, (i64, u64, &str)> = TableDefinition::new("prints");
@@ -224,6 +226,7 @@ impl Store {
         tx.open_table(META)?;
         tx.commit()?;
         let tx = thumbs.begin_write()?;
+        tx.delete_table(OLD_THUMBS)?;
         tx.open_table(THUMBS)?;
         tx.open_table(PRINTS)?;
         tx.commit()?;

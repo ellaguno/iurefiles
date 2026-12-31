@@ -5,14 +5,17 @@
 mod app;
 mod apps;
 mod assistants;
+mod card;
 mod clip;
 mod commands;
 pub mod desktop;
 mod details;
 mod doc;
+mod filters;
 mod grid;
 mod header;
 mod kinds;
+mod map;
 mod media;
 mod organize;
 mod pane;

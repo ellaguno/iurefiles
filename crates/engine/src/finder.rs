@@ -49,6 +49,8 @@ pub enum Answer {
     Found {
         search: Search,
         total: usize,
+        /// Cuántos habría en todo el índice y de cualquier tipo.
+        wide: usize,
         rows: Vec<Row>,
         took: Duration,
     },
@@ -164,6 +166,7 @@ fn find(store: &Store, search: Search) -> Answer {
     let r = store.find(&search).and_then(|r| Ok((r.total, store.records(&r.ids)?)));
     match r {
         Ok((total, rows)) => Answer::Found {
+            wide: wide(store, &search).unwrap_or(total),
             search,
             total,
             rows: rows.into_iter().map(|(path, rec)| Row { path, rec, dir: false }).collect(),
@@ -171,6 +174,16 @@ fn find(store: &Store, search: Search) -> Answer {
         },
         Err(e) => Answer::Failed { search, error: e.to_string() },
     }
+}
+
+/// Los que se quedan fuera por un filtro que se olvidó puesto.
+fn wide(store: &Store, s: &Search) -> Option<usize> {
+    let filtered = !s.kinds.is_empty() || s.under.is_some() || s.label.is_some();
+    if s.text.trim().is_empty() || !filtered {
+        return None;
+    }
+    let all = Search { text: s.text.clone(), limit: 1, ..Search::default() };
+    store.find(&all).ok().map(|r| r.total)
 }
 
 fn body(store: &Store, text: String, id: u64) -> Answer {

@@ -11,6 +11,25 @@ Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su
 - **Exportar e importar** etiquetas y vínculos.
 - **Búsqueda para asistentes de IA** (MCP): de solo lectura, apagada por omisión y con permiso por carpeta.
 
+## 0.3.0
+
+Se ve qué hay dentro de casi cualquier archivo, y buscar es más fácil.
+
+- **Busca como hablas:** «todos los archivos midi», «videos de ayer», `*.mid`, `tamaño:>100mb`. Se dice qué se
+  entendió, y encuentra palabras en medio de un nombre: «orinoco» en `Enya.OrinocoFlow.mid`.
+- **Los filtros ya no esconden:** el tipo elegido se ve sobre los resultados y se quita con un clic o con Esc. Si
+  algo se queda fuera por un filtro, se avisa. También hay «Todos los tipos».
+- **Mapa de tamaños** (Ctrl+3): qué ocupa tu espacio, por carpeta o por tipo.
+- **Contenido de ZIP, 7z, RAR, TAR, DEB, RPM e ISO** sin extraer nada, y los datos de los instaladores.
+- **Planes de IureProject** en la vista previa, y los de MS Project si IureProject está instalado.
+- **3D:** STL, OBJ, PLY, GLB y 3MF dibujados. De Blender, su miniatura y lo que contiene; la escena se dibuja solo
+  si lo pides y tienes Blender.
+- **SVG como imagen**, y también PSD, RAW de cámara, iconos, tipos de letra, portadas de libros y MIDI.
+- Dos tipos nuevos: instaladores y discos, y modelos 3D. MIDI ya cuenta como audio.
+
+Al abrir esta versión se leen los archivos de tipos nuevos y se rehacen las miniaturas. El detalle, en
+[docs/vistas.md](docs/vistas.md).
+
 ## 0.2.0
 
 Ahora IureFiles también ordena tus archivos y muestra los documentos de Office. Es temprana y solo para Linux x64.

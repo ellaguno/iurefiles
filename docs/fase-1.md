@@ -18,6 +18,8 @@ Medido el 2026-12-30 en un contenedor Linux de 4 núcleos, sin tarjeta gráfica,
   Se muestran los primeros 512 KB.
 - Word (títulos, listas, tablas e imágenes), Excel y CSV como cuadrícula, y las láminas de PowerPoint dibujadas.
   Miniaturas de todos ellos y de texto, Markdown y código. Lo hace el proceso lector, sin Office ni LibreOffice.
+- Contenido de comprimidos, paquetes e imágenes de disco, planes, modelos 3D y más, y un mapa de tamaños:
+  [vistas.md](vistas.md).
 - Tamaño de los archivos a elegir en la lista y en las miniaturas (Ctrl +, Ctrl −, Ctrl 0 o Ctrl y la rueda).
 - La aplicación con que se abre cada archivo y su icono (en Windows solo el nombre; en macOS todavía no).
 - Barra de título propia, letra y tamaño a elegir, colores por panel y secciones que se pliegan.

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -62,7 +62,7 @@ directories = "6"
 encoding_rs = "0.8"
 ignore = "0.4"
 # Sin AVIF: su decodificador es C.
-image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 landlock = "0.4"
 notify = "9"
 # Ver código y Markdown. Las mismas piezas que IureEditor, y las gramáticas que le faltan a syntect.
@@ -89,6 +89,13 @@ tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4
 rustix = { version = "1", features = ["process", "thread"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Ver qué hay dentro de un comprimido o un paquete. Todos en Rust; solo descomprimen.
+bzip2 = "0.6"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+sevenz-rust2 = { version = "0.30", default-features = false }
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 thiserror = "2"
 zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
