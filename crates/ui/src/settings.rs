@@ -74,10 +74,10 @@ impl SettingsPage {
         for s in &status.sources {
             ui.horizontal(|ui| {
                 if ui
-                    .button(pick("Forget", "Olvidar"))
+                    .button(pick("Remove", "Quitar"))
                     .on_hover_text(pick(
-                        "Deletes it from the index, not from disk",
-                        "La borra del índice, no del disco",
+                        "Removes it from the index, not from disk",
+                        "La quita del índice, no del disco",
                     ))
                     .clicked()
                 {

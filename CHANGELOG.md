@@ -7,6 +7,11 @@ Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su
 - **Ordena tus archivos:** carpeta nueva, renombrar, copiar, mover y enviar a la papelera, solo cuando lo pides.
   Nada se borra ni se sobrescribe sin preguntar, y todo se deshace con Ctrl+Z.
 - **Elegir varios**, y copiar y pegar con otras aplicaciones.
+- **Word, Excel, CSV y PowerPoint** en la vista previa, sin tener Office. Miniaturas también de texto, Markdown y
+  código.
+- **Agranda o achica los archivos** con Ctrl + y Ctrl −, o con Ctrl y la rueda del mouse. Ctrl 0 vuelve al normal.
+- **Los datos de un archivo** al dejar el mouse encima.
+- **Quitar una carpeta** con clic derecho en la barra lateral. Tus archivos no se tocan.
 
 ## 0.1.0
 

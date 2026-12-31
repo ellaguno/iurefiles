@@ -2926,6 +2926,7 @@ dependencies = [
  "base64 0.22.1",
  "craft-heif",
  "encoding_rs",
+ "epaint_default_fonts",
  "image",
  "iurefiles-media",
  "iurefiles-model",
@@ -2938,6 +2939,8 @@ dependencies = [
  "serde_json",
  "syntect",
  "tempfile",
+ "tiny-skia",
+ "ttf-parser",
  "two-face",
  "zip",
 ]
@@ -6079,6 +6082,12 @@ dependencies = [
  "nom 8.0.0",
  "petgraph",
 ]
+
+[[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "two-face"

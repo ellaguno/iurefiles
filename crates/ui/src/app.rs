@@ -298,6 +298,10 @@ pub enum View {
     Grid,
 }
 
+/// Lado del icono en la lista. Desde el segundo caben miniaturas.
+const LIST_ICONS: [f32; 5] = [18.0, 28.0, 40.0, 56.0, 80.0];
+const GRID_ZOOM: usize = 2;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -306,6 +310,9 @@ pub struct Prefs {
     /// `es`, `en` o vacío: el del sistema.
     pub lang: String,
     pub view: View,
+    /// Tamaño de los archivos en cada vista: índices de [`LIST_ICONS`] y [`crate::grid::SIDES`].
+    pub list_zoom: usize,
+    pub grid_zoom: usize,
     pub preview: bool,
     /// Como la escribe [`FontChoice::key`].
     pub font: String,
@@ -331,6 +338,8 @@ impl Default for Prefs {
             density: Density::Compact.key().into(),
             lang: String::new(),
             view: View::List,
+            list_zoom: 0,
+            grid_zoom: GRID_ZOOM,
             preview: true,
             font: FontChoice::Bundled.key(),
             text_pct: 100,
@@ -441,6 +450,8 @@ pub(crate) struct Main {
     /// Comando para el próximo cuadro.
     pending: Option<Cmd>,
     menu_on_dir: bool,
+    /// Lo girado de la rueda con Ctrl que aún no llega a un paso.
+    wheel: f32,
 }
 
 fn columns(look: bool) -> Vec<Column> {
@@ -512,6 +523,7 @@ impl Main {
             focus_search: true,
             pending: None,
             menu_on_dir: false,
+            wheel: 0.0,
         }
     }
 
@@ -640,7 +652,7 @@ impl Main {
             match r.want {
                 Want::Thumb => self.thumbs.put(ctx, r.id, r.mtime, r.image),
                 Want::Page { page, px } => self.preview.image(ctx, r.id, page, px, r.image),
-                Want::View => self.preview.doc(r.id, r.view, r.image.is_err()),
+                Want::View => self.preview.doc(r.id, r.view, r.photos, r.image.is_err()),
                 Want::Text => self.preview.loose_text(r.id, r.text, r.image.is_err()),
             }
         }
@@ -883,6 +895,10 @@ impl Main {
         // En la búsqueda vacía no hay texto que cambiar: la tecla es para los archivos.
         let typing = self.page != Page::Search || ctx.text_edit_focused() && !self.text.is_empty();
         self.clip_keys(ctx, typing);
+        // El «+» comparte tecla con el «=», y no siempre se pulsa Mayús.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Equals)) {
+            self.run(ctx, Cmd::ZoomIn);
+        }
         for c in Cmd::ALL {
             if typing && c.is_text_key() {
                 continue;
@@ -974,6 +990,18 @@ impl Main {
             }
             (Cmd::ViewList, _) => self.prefs.view = View::List,
             (Cmd::ViewGrid, _) => self.prefs.view = View::Grid,
+            (Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset, _) => {
+                let p = &mut self.prefs;
+                let (z, n, normal) = match p.view {
+                    View::List => (&mut p.list_zoom, LIST_ICONS.len(), 0),
+                    View::Grid => (&mut p.grid_zoom, crate::grid::SIDES.len(), GRID_ZOOM),
+                };
+                *z = match c {
+                    Cmd::ZoomIn => (*z + 1).min(n - 1),
+                    Cmd::ZoomOut => z.saturating_sub(1).min(n - 1),
+                    _ => normal,
+                };
+            }
             (Cmd::TogglePreview, _) => self.prefs.preview = !self.prefs.preview,
             (Cmd::ClearFilters, _) => {
                 self.text.clear();
@@ -1252,16 +1280,17 @@ impl Main {
             self.found = Some(found);
             return;
         }
+        self.wheel_zoom(ui);
         match self.prefs.view {
             View::List => self.list_ui(ui, &found),
             View::Grid => {
                 let act = crate::grid::show(
                     ui,
+                    self.prefs.grid_zoom,
                     &found.rows,
                     &mut self.list,
-                    &mut self.thumbs,
+                    (&mut self.thumbs, &self.core.previews),
                     &mut self.apps,
-                    &self.core.previews,
                     &self.clip,
                 );
                 self.note_dir(&found.rows);
@@ -1271,21 +1300,71 @@ impl Main {
         self.found = Some(found);
     }
 
+    /// Ctrl y la rueda sobre los archivos, o pellizcar, los agranda o achica por pasos.
+    fn wheel_zoom(&mut self, ui: &Ui) {
+        if !ui.rect_contains_pointer(ui.max_rect()) {
+            return;
+        }
+        let (turned, held) = ui.input(|i| {
+            let one = |e: &egui::Event| match e {
+                egui::Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.command => match unit {
+                    egui::MouseWheelUnit::Point => delta.y / 50.0,
+                    // Un diente de la rueda es un paso; algunos ratones cuentan varias líneas.
+                    _ => delta.y.clamp(-1.0, 1.0),
+                },
+                egui::Event::Zoom(z) => z.max(0.01).ln() * 5.0,
+                _ => 0.0,
+            };
+            (i.events.iter().map(one).sum::<f32>(), i.modifiers.command)
+        });
+        self.wheel += turned;
+        if self.wheel.abs() >= 0.99 {
+            self.pending = Some(if self.wheel > 0.0 { Cmd::ZoomIn } else { Cmd::ZoomOut });
+            self.wheel = 0.0;
+        } else if turned == 0.0 && !held {
+            self.wheel = 0.0;
+        }
+    }
+
     fn list_ui(&mut self, ui: &mut Ui, found: &Found) {
         let d = theme::density(ui.ctx());
         let searching = !found.search.text.trim().is_empty();
         let line = d.row_height();
         let row_h = if searching { line * 1.75 } else { line };
+        let side = LIST_ICONS.get(self.prefs.list_zoom).copied().unwrap_or(18.0);
+        let big = side > 20.0;
+        let row_h = if big { row_h.max(side + 8.0) } else { row_h };
         let (font, strong) = (theme::small_font(ui.ctx()), theme::semibold_font(ui.ctx(), d.small_size()));
         let now = chrono::Local::now();
         let sources = self.core.engine.config().sources;
         let ctx = ui.ctx().clone();
         let looking = found.look.is_some();
         let columns = if looking { &mut self.look_columns } else { &mut self.columns };
+        if let Some(first) = columns.first_mut() {
+            first.width = side + 12.0;
+        }
         let (snippets, finder, apps, clip) = (&mut self.snippets, &self.core.finder, &mut self.apps, &self.clip);
+        let (thumbs, previews) = (&mut self.thumbs, &self.core.previews);
+        let pointer = ctx.pointer_hover_pos();
+        let mut under = None;
         let rows = &found.rows;
+        // El encabezado va aparte para que no crezca con los renglones.
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let head_h = line.max(24.0);
+        let (at, _) = ui.allocate_exact_size(vec2(ui.available_width(), head_h), egui::Sense::hover());
+        let mut head = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        head.set_clip_rect(at.intersect(ui.clip_rect()));
+        let mut titles = ListState::default();
+        titles.sort = self.list.sort;
+        let sorted = ListView::new("titulos", columns, 0)
+            .row_height(head_h)
+            .label(pick("Columns", "Columnas"))
+            .show(&mut head, &mut titles, |_| 0, |_| {})
+            .sort;
+        self.list.sort = titles.sort;
         let out = ListView::new("resultados", columns, rows.len())
             .row_height(row_h)
+            .header(false)
             .label(pick("Results", "Resultados"))
             .show(
                 ui,
@@ -1294,8 +1373,15 @@ impl Main {
                 |row| {
                     let Some(r) = rows.get(row.index) else { return };
                     let c = *row.colors();
-                    let at = kinds::centered(row.cell(0), 18.0);
-                    if !kinds::app_icon(row.painter(), at, r, apps) {
+                    if pointer.is_some_and(|p| row.rect.contains(p)) {
+                        under = Some((row.index, row.rect));
+                    }
+                    let at = kinds::centered(row.cell(0), side);
+                    let thumb = if big { thumbs.get(&ctx, previews, r) } else { None };
+                    let at = if thumb.is_none() && big { at.shrink(side * 0.12) } else { at };
+                    if let Some(t) = thumb {
+                        kinds::thumb(row.painter(), at, &t, &c);
+                    } else if !kinds::app_icon(row.painter(), at, r, apps) {
                         kinds::paint_row(row.painter(), at, r, c.text_muted, c.accent);
                     }
                     let name = r.name();
@@ -1312,6 +1398,8 @@ impl Main {
                     };
                     match snippet {
                         Some((s, marks)) => {
+                            let pad = ((row_h - line * 1.75) / 2.0).max(0.0);
+                            let cell = cell.shrink2(egui::vec2(0.0, pad));
                             let top = cell.with_max_y(cell.top() + line * 0.95);
                             row.text_in(top, Align::Min, name, theme::body_font(&ctx), c.text);
                             // El fragmento sigue por debajo de la carpeta.
@@ -1335,7 +1423,12 @@ impl Main {
                         (true, false) => text::file_label(&r.rec),
                     };
                     let f = row.cell(2);
-                    let f = if snippet.is_some() { f.with_max_y(f.top() + line * 0.95) } else { f };
+                    let f = if snippet.is_some() {
+                        let pad = ((row_h - line * 1.75) / 2.0).max(0.0);
+                        egui::Rect::from_min_size(f.min + egui::vec2(0.0, pad), egui::vec2(f.width(), line * 0.95))
+                    } else {
+                        f
+                    };
                     row.text_in(f, Align::Min, &folder, font.clone(), c.text_muted);
                     for (col, t) in [
                         (COL_DATE, text::date(r.rec.mtime, now)),
@@ -1345,7 +1438,14 @@ impl Main {
                     }
                 },
             );
-        if let Some((col, dir)) = out.sort {
+        if let Some((i, rect)) = under.filter(|_| out.response.hovered())
+            && let Some(r) = rows.get(i)
+        {
+            let id = out.response.id.with(("datos", r.rec.id));
+            ui.interact(rect.intersect(out.response.rect), id, egui::Sense::hover())
+                .on_hover_ui_at_pointer(|ui| crate::details::tip(ui, r, &mut self.apps));
+        }
+        if let Some((col, dir)) = sorted {
             // Fecha y tamaño empiezan por lo más nuevo y lo más grande, que es lo que se busca.
             let up = dir == SortDir::Ascending;
             self.sort = match (col, up) {
@@ -1378,6 +1478,10 @@ impl Main {
         let mut cmd = open.then_some(Cmd::Open);
         self.list_id = menu.as_ref().map(|r| r.id);
         if let Some(r) = menu {
+            if r.clicked() {
+                // Lo que se elige a mano no lo cambia una operación que termina después.
+                self.select.clear();
+            }
             let looking = self.look(&self.core.engine.status()).is_some();
             let (dir, n, here) = (self.menu_on_dir, self.list.selection.len(), self.under.is_some());
             r.context_menu(|ui| {
@@ -1454,7 +1558,7 @@ impl Main {
         let Some(c) = &self.confirm else { return };
         let (title, body, yes) = match c {
             Confirm::Forget(p) => (
-                pick("Forget this folder?", "¿Olvidar esta carpeta?"),
+                pick("Remove this folder?", "¿Quitar esta carpeta?"),
                 format!(
                     "{}\n\n{}",
                     p.display(),
@@ -1463,7 +1567,7 @@ impl Main {
                         "Se borra del índice todo lo suyo. Tus archivos no se tocan."
                     )
                 ),
-                pick("Forget", "Olvidar"),
+                pick("Remove", "Quitar"),
             ),
             Confirm::Wipe => (
                 pick("Delete the whole index?", "¿Borrar todo el índice?"),

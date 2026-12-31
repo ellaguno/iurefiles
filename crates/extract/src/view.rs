@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
-use crate::{ExtractError, plain};
+use crate::ooxml::Package;
+use crate::{ExtractError, picture, plain, sheets, word};
 
 /// Lo que se muestra de un archivo, en bytes.
 const MAX_VIEW: usize = 512 * 1024;
@@ -23,9 +24,13 @@ const MAX_LINES: usize = 8_000;
 /// Una línea más larga ya no se colorea.
 const MAX_LINE: usize = 2_000;
 const MAX_TIME: Duration = Duration::from_secs(2);
-const MAX_BLOCKS: usize = 20_000;
+pub(crate) const MAX_BLOCKS: usize = 20_000;
 /// Listas y citas anidadas.
-const MAX_DEPTH: u8 = 8;
+pub(crate) const MAX_DEPTH: u8 = 8;
+/// Imágenes de un documento que se incluyen, su lado mayor y lo que pesan juntas.
+const MAX_IMAGES: usize = 30;
+const IMAGE_PX: u32 = 900;
+const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
 /// Clases de un trozo de código. 0: sin color.
 pub mod class {
@@ -37,13 +42,21 @@ pub mod class {
     pub const TYPE: u8 = 6;
 }
 
-/// Estilos de un trozo de Markdown; se combinan.
+/// Estilos de un trozo de Markdown o de Word; se combinan.
 pub mod style {
     pub const BOLD: u8 = 1;
     pub const ITALIC: u8 = 2;
     pub const CODE: u8 = 4;
     pub const LINK: u8 = 8;
     pub const STRIKE: u8 = 16;
+    pub const UNDER: u8 = 32;
+}
+
+/// Estilos de una celda. Los de alineación se excluyen.
+pub mod cell {
+    pub const RIGHT: u8 = 1;
+    pub const CENTER: u8 = 2;
+    pub const BOLD: u8 = 4;
 }
 
 /// De, hasta (en bytes) y clase o estilo.
@@ -58,6 +71,10 @@ pub enum ViewKind {
     Codigo,
     Markdown,
     Binario,
+    /// Word: bloques con formato, como Markdown.
+    Documento,
+    /// Excel o CSV: una o varias cuadrículas.
+    Hoja,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -77,6 +94,40 @@ pub struct View {
     pub format: Option<String>,
     /// Solo se incluye la primera parte.
     pub cut: bool,
+    /// Las imágenes de un documento, en JPEG. Vacías las que no se pudieron leer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Photo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sheets: Vec<Sheet>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Photo(#[serde(with = "crate::picture::b64")] pub Vec<u8>);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sheet {
+    pub name: String,
+    /// Ancho de cada columna, en letras; 0 si está oculta.
+    pub widths: Vec<f32>,
+    /// Cada renglón llega hasta su última celda con algo.
+    pub rows: Vec<Vec<Cell>>,
+    pub cut: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cell {
+    #[serde(rename = "t", default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Uno o varios de [`cell`].
+    #[serde(rename = "s", default, skip_serializing_if = "is_zero")]
+    pub style: u8,
+    #[serde(rename = "f", default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<[u8; 3]>,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +140,8 @@ pub enum BlockKind {
     Regla,
     /// Columnas; las celdas van en `cells`, por renglones y con el encabezado primero.
     Tabla(u16),
+    /// Cuál de las imágenes, y su ancho en puntos (0 si no se sabe).
+    Imagen(u16, u16),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -108,10 +161,13 @@ pub struct Block {
     pub mark: String,
     #[serde(default)]
     pub cells: Vec<(String, Vec<Span>)>,
+    /// 0, a la izquierda; 1, al centro; 2, a la derecha.
+    #[serde(default)]
+    pub align: u8,
 }
 
 impl Block {
-    fn new(kind: BlockKind) -> Self {
+    pub(crate) fn new(kind: BlockKind) -> Self {
         Self {
             kind,
             text: String::new(),
@@ -120,11 +176,64 @@ impl Block {
             quote: false,
             mark: String::new(),
             cells: Vec::new(),
+            align: 0,
         }
     }
 }
 
+/// 0 → `A`, 27 → `AB`.
+pub fn letters(mut i: usize) -> String {
+    let mut out = String::new();
+    loop {
+        out.insert(0, char::from(b'A' + u8::try_from(i % 26).unwrap_or(0)));
+        i /= 26;
+        if i == 0 {
+            return out;
+        }
+        i -= 1;
+    }
+}
+
+/// ¿Es un documento de Office que se muestra por dentro?
+pub(crate) fn is_word(ext: &str) -> bool {
+    matches!(ext, "docx" | "docm" | "dotx")
+}
+
+pub(crate) fn is_excel(ext: &str) -> bool {
+    matches!(ext, "xlsx" | "xlsm" | "xltx")
+}
+
 pub(crate) fn view(path: &Path, ext: &str) -> Result<View, ExtractError> {
+    if is_word(ext) {
+        let mut pack = Package::open(path)?;
+        let w = word::read(&mut pack)?;
+        let images = photos(&mut pack, &w.images);
+        return Ok(View { kind: ViewKind::Documento, blocks: w.blocks, cut: w.cut, images, ..View::default() });
+    }
+    if is_excel(ext) {
+        let sheets = sheets::xlsx(&mut Package::open(path)?, false)?;
+        let cut = sheets.iter().any(|s| s.cut);
+        return Ok(View { kind: ViewKind::Hoja, sheets, cut, ..View::default() });
+    }
+    text(path, ext)
+}
+
+fn photos(pack: &mut Package, parts: &[String]) -> Vec<Photo> {
+    let until = Instant::now() + Duration::from_secs(6);
+    let mut left = MAX_IMAGE_BYTES;
+    let mut one = |part: &String| {
+        if left == 0 || Instant::now() > until {
+            return Photo::default();
+        }
+        let jpeg = pack.bytes(part).and_then(|b| picture::small_jpeg(b, IMAGE_PX).ok()).unwrap_or_default();
+        left = left.saturating_sub(jpeg.len());
+        Photo(jpeg)
+    };
+    parts.iter().take(MAX_IMAGES).map(&mut one).collect()
+}
+
+/// Lo que se decide por su contenido.
+pub(crate) fn text(path: &Path, ext: &str) -> Result<View, ExtractError> {
     let mut bytes = Vec::new();
     File::open(path)?.take(MAX_VIEW as u64 + 1).read_to_end(&mut bytes)?;
     let cut = bytes.len() > MAX_VIEW;
@@ -144,6 +253,16 @@ pub(crate) fn view(path: &Path, ext: &str) -> Result<View, ExtractError> {
     if matches!(ext, "md" | "markdown" | "mdown" | "mkd") {
         v.kind = ViewKind::Markdown;
         v.blocks = markdown(&v.text);
+        return Ok(v);
+    }
+    if matches!(ext, "csv" | "tsv") {
+        let sheet = sheets::csv(&v.text, ext);
+        // De una sola columna no es una tabla: se lee como texto.
+        if sheet.widths.len() > 1 {
+            v.kind = ViewKind::Hoja;
+            v.cut |= sheet.cut;
+            v.sheets = vec![sheet];
+        }
         return Ok(v);
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

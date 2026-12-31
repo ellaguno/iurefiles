@@ -12,6 +12,10 @@ licencias. craft-audio usa Symphonia (https://github.com/pdeljanov/Symphonia), b
 El código se colorea con syntect y las gramáticas que reúnen two-face y bat (MIT o Apache-2.0); cada gramática
 conserva la licencia de sus autores: https://codeberg.org/CosmicHarper/two-face.
 
+Las miniaturas y las láminas se dibujan con tiny-skia (BSD-3-Clause) y ttf-parser (MIT o Apache-2.0), y con las
+letras Inter (Copyright 2016 The Inter Project Authors, https://github.com/rsms/inter) y Noto Emoji, bajo SIL Open
+Font License 1.1 (crates/extract/fonts/OFL.txt), y Hack (https://github.com/source-foundry/Hack), bajo MIT.
+
 La Papelera de reciclaje de Windows se usa con trash (https://github.com/Byron/trash-rs), bajo MIT.
 
 La salida de sonido (crates/media) y la barra de título vienen de IureDesk

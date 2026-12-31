@@ -7,6 +7,7 @@ mod apps;
 mod clip;
 mod commands;
 pub mod desktop;
+mod details;
 mod doc;
 mod grid;
 mod header;

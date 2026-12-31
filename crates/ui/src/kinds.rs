@@ -133,6 +133,15 @@ pub fn app_icon(p: &Painter, r: Rect, row: &Row, apps: &mut Apps) -> bool {
     app.is_some_and(|a| a.paint(p, r))
 }
 
+/// La miniatura centrada en `r`, sin agrandarla.
+pub fn thumb(p: &Painter, r: Rect, t: &egui::TextureHandle, c: &Palette) {
+    let s = t.size_vec2();
+    let k = (r.width() / s.x).min(r.height() / s.y).min(1.0);
+    let at = Rect::from_center_size(r.center(), s * k);
+    p.image(t.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    p.rect_stroke(at, 0.0, Stroke::new(1.0, c.separator), egui::StrokeKind::Outside);
+}
+
 /// Fondo de las palabras que se buscaron.
 pub fn mark(c: &Palette) -> Color32 {
     blend(c.surface, c.accent.gamma_multiply(if c.dark { 0.45 } else { 0.25 }))

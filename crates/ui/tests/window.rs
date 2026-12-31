@@ -20,7 +20,9 @@ use iurefiles_ui::{Blocked, Core, FilesApp, Host, Trash};
 
 const WORKER: &str = r#"while read -r l; do
     p=$(echo "$l" | sed 's/.*"path":"\([^"]*\)".*/\1/')
-    case "$l" in *'"view":true'*)
+    case "$l" in
+    *'.xlsx"'*'"view":true'*|*'"view":true'*'.xlsx"'*) echo "{\"Ok\":$(cat "$p")}"; continue ;;
+    *'"view":true'*)
         echo "{\"Ok\":{\"text\":\"$(cat "$p")\",\"encoding\":\"UTF-8\"}}"; continue ;;
     esac
     echo "{\"status\":\"leido\",\"text\":\"$(cat "$p")\",\"truncated\":false,\"error\":null}"
@@ -338,6 +340,8 @@ fn ordenar_archivos() {
     until(&mut h, "Ahora se llama «minuta.txt»", true);
     h.key_press_modifiers(ctrl, Key::Z);
     wait(&mut h, "deshacer", || docs.join("b.txt").exists());
+    // Al terminar queda elegido; hacer clic antes en otro sería una carrera.
+    until(&mut h, &format!("{}/b.txt", docs.display()), true);
 
     // Copiar a donde ya hay uno igual pregunta antes.
     row(&mut h, "a.txt");
@@ -383,4 +387,83 @@ fn mientras_se_escribe_las_teclas_son_del_texto() {
     }
     assert!(docs.join("renta.txt").exists());
     assert_eq!(h.query_all_by_label_contains("papelera").count(), 0, "{}", labels(&h));
+}
+
+/// Lo que se ve de un renglón, por el principio de lo que dice.
+fn place(h: &Harness<'_>, start: &str) -> egui::Rect {
+    let mut all = h.get_all_by_role(egui::accesskit::Role::ListItem);
+    all.find(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with(start))).unwrap().rect()
+}
+
+#[test]
+fn agrandar_ver_datos_y_quitar_carpeta() {
+    let ctrl = egui::Modifiers::COMMAND;
+    let sheet = r#"{"kind":"Hoja","text":"Monto","sheets":[{"name":"Gastos","widths":[12.0],"rows":[[{"t":"Monto","s":4}]]},{"name":"Resumen","widths":[],"rows":[]}]}"#;
+    let (_d, docs, mut h) = with_folder(&[("a.txt", "uno"), ("b.xlsx", sheet)]);
+    until(&mut h, "a.txt", true);
+
+    // Con el teclado, en la lista y en la cuadrícula; y con Ctrl y la rueda.
+    let start = place(&h, "a.txt").height();
+    h.key_press_modifiers(ctrl, Key::Plus);
+    h.run_steps(3);
+    let once = place(&h, "a.txt").height();
+    h.key_press_modifiers(ctrl, Key::Equals);
+    h.run_steps(3);
+    let twice = place(&h, "a.txt").height();
+    assert!(start < once && once < twice, "{start} {once} {twice}");
+    h.key_press_modifiers(ctrl, Key::Num0);
+    h.run_steps(3);
+    assert_eq!(place(&h, "a.txt").height(), start);
+    h.key_press_modifiers(ctrl, Key::Num2);
+    h.run_steps(3);
+    let normal = place(&h, "a.txt").width();
+    h.hover_at(place(&h, "a.txt").center());
+    h.event(egui::Event::Zoom(0.7));
+    h.run_steps(3);
+    assert!(place(&h, "a.txt").width() < normal);
+    // Un diente de la rueda es justo un paso.
+    for up in [1.0, 1.0, -1.0] {
+        let turn = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, up),
+            phase: egui::TouchPhase::Move,
+            modifiers: ctrl,
+            source: egui::MouseWheelSource::Wheel,
+        };
+        h.event_modifiers(turn, ctrl);
+        h.run_steps(4);
+    }
+    assert_eq!(place(&h, "a.txt").width(), normal);
+    h.key_press_modifiers(ctrl, Key::Num1);
+    h.run_steps(3);
+    assert_eq!(place(&h, "a.txt").height(), start, "cada vista guarda su tamaño");
+
+    // Los datos, al dejar el mouse encima.
+    h.hover_at(place(&h, "a.txt").center() + egui::vec2(3.0, 0.0));
+    let tip = format!("{}/a.txt", docs.display());
+    until(&mut h, &tip, true);
+
+    // Un libro: su tabla, sus hojas y las pestañas junto a los botones.
+    let at = place(&h, "b.xlsx").center();
+    h.hover_at(at);
+    h.get_all_by_role(egui::accesskit::Role::ListItem)
+        .find(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("b.xlsx")))
+        .unwrap()
+        .click();
+    until(&mut h, "Excel · 2 hojas", true);
+    h.get_by_label("Resumen").click();
+    until(&mut h, "Esta hoja no tiene datos.", true);
+    let tabs = h.get_all_by_label("Texto").last().unwrap().rect();
+    let open = h.get_by_label("Abrir").rect();
+    assert!((tabs.center().y - open.center().y).abs() < 4.0, "{tabs:?} {open:?}");
+
+    // Quitar la carpeta desde la barra lateral: pregunta, y no toca los archivos.
+    h.get_by_label("Papeles (2)").click_secondary();
+    until(&mut h, "Quitar de IureFiles…", true);
+    h.get_by_label("Quitar de IureFiles…").click();
+    until(&mut h, "¿Quitar esta carpeta?", true);
+    h.run_steps(5);
+    h.get_by_label("Quitar").click();
+    until(&mut h, "Papeles (2)", false);
+    assert!(docs.join("a.txt").exists());
 }
