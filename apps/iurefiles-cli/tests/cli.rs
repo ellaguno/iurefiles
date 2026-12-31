@@ -35,10 +35,14 @@ fn docx(p: &Path, text: &str) {
 }
 
 /// Todo lo que cambiaría si alguien tocara la carpeta.
+///
+/// La fecha se pide a cada ruta: en Windows, `DirEntry::metadata` da la copia que guarda la carpeta
+/// madre, y NTFS la pone al día con retraso.
 fn state(dir: &Path) -> BTreeMap<PathBuf, (SystemTime, Vec<u8>)> {
     let mut m = BTreeMap::new();
     for e in fs::read_dir(dir).unwrap().flatten() {
-        let (p, t) = (e.path(), e.metadata().unwrap().modified().unwrap());
+        let p = e.path();
+        let t = fs::metadata(&p).unwrap().modified().unwrap();
         if p.is_dir() {
             m.extend(state(&p));
             m.insert(p, (t, vec![]));
@@ -47,6 +51,14 @@ fn state(dir: &Path) -> BTreeMap<PathBuf, (SystemTime, Vec<u8>)> {
         }
     }
     m
+}
+
+/// Falla diciendo qué rutas cambiaron.
+fn untouched(before: &BTreeMap<PathBuf, (SystemTime, Vec<u8>)>, dir: &Path, who: &str) {
+    let after = state(dir);
+    let paths: std::collections::BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    let changed: Vec<_> = paths.into_iter().filter(|p| before.get(*p) != after.get(*p)).collect();
+    assert!(changed.is_empty(), "{who} tocó {changed:?}");
 }
 
 #[test]
@@ -65,7 +77,7 @@ fn de_principio_a_fin() {
 
     let (ok, out) = cli(&ix, &["indexar", d]);
     assert!(ok, "{out}");
-    assert!(before == state(&docs), "indexar tocó los archivos");
+    untouched(&before, &docs, "indexar");
     assert_eq!(found(&ix, "ibanez"), ["oferta.docx"]);
     assert_eq!(found(&ix, "dirección"), ["viejo.txt"]);
     assert_eq!(found(&ix, "acme"), ["oferta.docx"]);
@@ -190,7 +202,7 @@ fn ocr_de_escaneados() {
     };
     let out = run(&["--paginas", "2"]);
     assert!(out.contains("OCR: 1 de 4 con texto"), "{out}");
-    assert!(before == state(&docs), "el OCR tocó los archivos");
+    untouched(&before, &docs, "el OCR");
     assert_eq!(found(&ix, "arrendamiento"), ["escaneo.pdf"]);
     assert_eq!(found(&ix, "\"segunda hoja\""), ["escaneo.pdf"]);
     assert!(found(&ix, "tercera").is_empty(), "se pasó del máximo de páginas");
