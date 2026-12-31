@@ -25,6 +25,7 @@ impl Trash {
 
     pub fn put(&self, path: &Path, _: &Ctl) -> Result<Trashed> {
         let original = real(path)?;
+        fs::symlink_metadata(&original)?;
         let url = NSURL::from_file_path(&original).ok_or(Error::Gone)?;
         let mut at = None;
         NSFileManager::defaultManager()

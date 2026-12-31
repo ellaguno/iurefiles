@@ -114,10 +114,15 @@ pub fn copy(from: &Path, to: &Path, sure: bool, ctl: &Ctl) -> Result<Vec<Copied>
     let mut dirs = Vec::new();
     let r = copy_tree(from, &tmp, sure, ctl, &mut done, &mut dirs).and_then(|()| {
         // Al final: en una carpeta de solo lectura no se habría podido escribir.
-        for (p, m) in dirs.iter().rev() {
+        for (p, m) in dirs.iter().skip(1).rev() {
             like(p, m);
         }
-        Ok(rename_new(&tmp, to)?)
+        rename_new(&tmp, to)?;
+        // La de arriba, ya con su nombre: macOS no renombra una carpeta de solo lectura.
+        if let Some((_, m)) = dirs.first() {
+            like(to, m);
+        }
+        Ok(())
     });
     if let Err(e) = r {
         clean(&tmp, &dirs);
