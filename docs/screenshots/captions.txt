@@ -1,6 +1,6 @@
 Busca dentro de tus documentos y ve el resultado al instante
+Ve una página web guardada tal como es, sin abrir el navegador
 Mira en un mapa qué ocupa tu espacio, por carpeta o por tipo
 Ve qué hay dentro de un disco, un ZIP o un instalador sin abrirlo
 Tus imágenes en miniatura, estén en la carpeta que estén
 Reproduce audio y video sin salir de la ventana
-Notas y código con formato, con el texto original a un clic
