@@ -282,7 +282,10 @@ fn iuredesk_anterior_o_ausente() {
     assert_eq!(desk::call::<Value>(d.path(), "otra", json!({})), Err(Fail::Old));
     // Fuera de este equipo, nunca.
     let far = json!({"v": 1, "token": "x", "store": "/", "transport": "tcp", "addr": "192.0.2.1:80"});
-    std::fs::remove_file(d.path().join("bridge-1.json")).unwrap();
+    // La cerrada también estorba: Windows tarda en decir que nadie contesta.
+    for n in ["bridge-0.json", "bridge-1.json"] {
+        std::fs::remove_file(d.path().join(n)).unwrap();
+    }
     std::fs::write(d.path().join("bridge-2.json"), far.to_string()).unwrap();
     let start = Instant::now();
     assert_eq!(desk::call::<Value>(d.path(), "buzones", json!({})), Err(Fail::Closed));

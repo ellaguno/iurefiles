@@ -803,12 +803,12 @@ fn reuniones() {
     // Los nombres de sus archivos van juntos.
     h.key_press(Key::F2);
     until(&mut h, "Cámbiale el nombre en IureTranscribe", true);
+    h.key_press(Key::Escape);
+    until(&mut h, "2 reuniones", true);
     #[cfg(target_os = "linux")]
     {
         // A la papelera se va completa, y vuelve completa.
         let files = || fs::read_dir(&homes.recordings).unwrap().count();
-        h.key_press(Key::Escape);
-        until(&mut h, "2 reuniones", true);
         h.key_press(Key::ArrowDown);
         until(&mut h, "Resultados, 2 elementos, 1 seleccionados", true);
         h.key_press(Key::Delete);
