@@ -5,8 +5,10 @@
 
 mod browse;
 mod config;
+mod desk;
 mod finder;
 mod indexer;
+pub mod mail;
 mod map;
 pub mod meetings;
 pub mod organize;

@@ -119,20 +119,24 @@ impl Main {
 
     /// Lo de otra aplicación que se puede ver aquí.
     pub(crate) fn apps_section(&mut self, ui: &mut Ui) {
-        let Some(n) = self.meet.list.as_ref().filter(|l| l.installed || l.total > 0).map(|l| l.total as u64) else {
-            return;
-        };
-        if !self.section(ui, "apps", pick("From your apps", "De tus apps")) {
+        let talks = self.meet.list.as_ref().filter(|l| l.installed || l.total > 0).map(|l| l.total as u64);
+        let mail = self.mail.now.installed || self.mail.now.on().next().is_some();
+        if (talks.is_none() && !mail) || !self.section(ui, "apps", pick("From your apps", "De tus apps")) {
             return;
         }
-        let icon = |p: &_, r, i, a| icons::paint(p, r, Icon::Comment, i, a);
-        let r = side_row(ui, icon, pick("Meetings", "Reuniones"), n, self.meet.on);
-        let tip = pick(
-            "Recordings, transcripts, summaries and minutes from IureTranscribe",
-            "Grabaciones, transcripciones, resúmenes y minutas de IureTranscribe",
-        );
-        if r.on_hover_text(tip).clicked() {
-            self.run(&ui.ctx().clone(), Cmd::Meetings);
+        if let Some(n) = talks {
+            let icon = |p: &_, r, i, a| icons::paint(p, r, Icon::Comment, i, a);
+            let r = side_row(ui, icon, pick("Meetings", "Reuniones"), n, self.meet.on);
+            let tip = pick(
+                "Recordings, transcripts, summaries and minutes from IureTranscribe",
+                "Grabaciones, transcripciones, resúmenes y minutas de IureTranscribe",
+            );
+            if r.on_hover_text(tip).clicked() {
+                self.run(&ui.ctx().clone(), Cmd::Meetings);
+            }
+        }
+        if mail {
+            self.mail_rows(ui);
         }
     }
 

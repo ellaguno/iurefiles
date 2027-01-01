@@ -18,6 +18,7 @@ use crate::app::Core;
 use crate::apps::Apps;
 use crate::commands::Cmd;
 use crate::doc::{Doc, only_first};
+use crate::mail::Note;
 use crate::media::Media;
 use crate::talk::{self, TalkUi};
 use crate::thumbs::texture;
@@ -99,6 +100,13 @@ pub struct Preview {
     pub label: Option<u64>,
     /// Cómo se llama la reunión elegida, si se eligió entre las reuniones.
     pub meeting: Option<String>,
+    /// De qué mensaje es, si es un anexo del correo.
+    pub note: Option<Note>,
+    /// Hay que volver a pedir la copia del anexo.
+    pub again: bool,
+    /// Un archivo igual al que se quiere ir, o de quién ver todo.
+    pub go: Option<std::path::PathBuf>,
+    pub only: Option<(String, String)>,
 }
 
 impl Preview {
@@ -199,6 +207,7 @@ impl Preview {
                 tab: self.tab,
                 label: self.label,
                 meeting: self.meeting.take(),
+                note: self.note.take(),
                 ..Self::default()
             };
         }
@@ -214,7 +223,7 @@ impl Preview {
         if ask && self.fetch {
             row.rec = there;
         }
-        if settled && !self.asked_talk && (self.meeting.is_some() || may_be_talk(&row)) {
+        if settled && !self.asked_talk && self.note.is_none() && (self.meeting.is_some() || may_be_talk(&row)) {
             self.asked_talk = true;
             core.meetings.open(std::path::Path::new(&row.path));
         }
@@ -222,6 +231,26 @@ impl Preview {
         let cmd = self.header(ui, &row, query, apps, &core.store.org().now());
         if row.dir {
             return cmd;
+        }
+        if let Some(n) = &self.note {
+            if n.waiting {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(40.0);
+                    ui.add(egui::Spinner::new());
+                });
+                return cmd;
+            }
+            if let Some(f) = &n.fail {
+                let closed = pick(
+                    "The attachment itself is in your mail. Open IureDesk to see it.",
+                    "El anexo está en tu correo. Abre IureDesk para verlo.",
+                );
+                self.again = crate::mail::fail_ui(ui, f, closed);
+                if has_text(&row) {
+                    self.text_ui(ui, &row, query, core, settled);
+                }
+                return cmd;
+            }
         }
         if ask && !self.fetch {
             let label = pick("Download to preview", "Descargar para verlo aquí");
@@ -344,22 +373,28 @@ impl Preview {
         ui.add(egui::Label::new(RichText::new(name).font(theme::semibold_font(ui.ctx(), 15.0))).wrap());
         let facts = details::facts(row, self.doc.as_ref().map(Doc::facts));
         ui.label(RichText::new(facts).font(theme::small_font(ui.ctx())).color(c.text_muted));
-        let path = RichText::new(text::short_path(&row.path)).font(theme::small_font(ui.ctx())).color(c.text_muted);
-        ui.add(egui::Label::new(path).wrap().selectable(true));
+        if let Some(n) = &self.note {
+            let (go, only) = crate::mail::note_ui(ui, n);
+            (self.go, self.only) = (go, only);
+        } else {
+            let path = RichText::new(text::short_path(&row.path)).font(theme::small_font(ui.ctx())).color(c.text_muted);
+            ui.add(egui::Label::new(path).wrap().selectable(true));
+        }
         if let Some(why) = details::why(row) {
             ui.label(RichText::new(why).font(theme::small_font(ui.ctx())).color(c.text_muted).italics());
         }
         if !row.dir {
             self.app_ui(ui, row, apps);
         }
-        if is_indexed(&row.rec) && !row.dir {
+        if is_indexed(&row.rec) && !row.dir && self.note.is_none() {
             cmd = self.labels_ui(ui, row, org);
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button(Cmd::Open.label()).clicked() {
                 cmd = Some(Cmd::Open);
             }
-            for x in [Cmd::Reveal, Cmd::CopyPath] {
+            let more = if self.note.is_some() { [Cmd::SeeMail, Cmd::SaveTo] } else { [Cmd::Reveal, Cmd::CopyPath] };
+            for x in more {
                 if icons::icon_button(ui, x.icon(), x.label(), true).clicked() {
                     cmd = Some(x);
                 }
@@ -470,7 +505,7 @@ impl Preview {
             ViewKind::Codigo => {
                 if read && settled && !query.trim().is_empty() && self.asked_body.as_deref() != Some(query) {
                     self.asked_body = Some(query.into());
-                    core.finder.ask(Ask::Body { text: query.into(), id: row.rec.id });
+                    core.finder(&row.rec).ask(Ask::Body { text: query.into(), id: row.rec.id });
                 }
                 let Some(doc) = self.doc.as_ref() else { return };
                 let marks = self.body.as_ref().map(|b| same_marks(b, &doc.view.text)).unwrap_or_default();
@@ -645,7 +680,7 @@ impl Preview {
                     core.previews.ask(&row.path, &row.rec, Want::Text);
                 }
             } else {
-                core.finder.ask(Ask::Body { text: query.into(), id: row.rec.id });
+                core.finder(&row.rec).ask(Ask::Body { text: query.into(), id: row.rec.id });
             }
         }
         let Some(b) = &self.body else {

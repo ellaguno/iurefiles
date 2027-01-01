@@ -5,6 +5,7 @@
 //! memoria contados, con prioridad baja, sin guiones del archivo y escribiendo en una carpeta
 //! temporal que se borra al terminar.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
@@ -143,12 +144,61 @@ pub fn draw(path: &Path, halt: Halt<'_>) -> Result<Option<Vec<u8>>, String> {
     std::fs::read(&out).map(Some).map_err(|e| e.to_string())
 }
 
-/// Una carpeta que se borra sola; en memoria si el sistema tiene dónde.
-fn temp() -> Result<tempfile::TempDir, String> {
+pub(crate) const PREFIX: &str = "iurefiles-";
+
+/// Una carpeta que se borra sola y que nadie más puede ver; en memoria si el sistema tiene dónde.
+pub(crate) fn temp() -> Result<Temp, String> {
     let mut b = tempfile::Builder::new();
-    b.prefix("iurefiles-");
+    b.prefix(PREFIX);
+    #[cfg(unix)]
+    b.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
     let own = std::env::var_os("XDG_RUNTIME_DIR").and_then(|d| b.tempdir_in(d).ok());
-    own.map_or_else(|| b.tempdir().map_err(|e| e.to_string()), Ok)
+    let dir = own.map_or_else(|| b.tempdir(), Ok).map_err(|e| e.to_string())?;
+    // Con otro nombre hasta que está tomado: sin él, `sweep` no la toca.
+    let (new, used) = (dir.path().join("nueva"), dir.path().join(IN_USE));
+    let lock = File::create(&new).and_then(|f| f.lock().and(std::fs::rename(&new, used)).map(|()| f));
+    Ok(Temp { _lock: lock.map_err(|e| e.to_string())?, dir })
+}
+
+const IN_USE: &str = "en-uso";
+
+/// La carpeta de `temp`. Se suelta antes de borrarla: Windows no borra un archivo tomado.
+pub(crate) struct Temp {
+    _lock: File,
+    dir: tempfile::TempDir,
+}
+
+impl Temp {
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+
+/// Borra las carpetas que dejó un cierre de golpe. Las de otro proceso vivo están tomadas.
+pub(crate) fn sweep() {
+    let Ok(mine) = temp() else { return };
+    let Some(owner) = owner(mine.path()) else { return };
+    for parent in std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).into_iter().chain([std::env::temp_dir()]) {
+        for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+            let (dir, name) = (e.path(), e.file_name());
+            if !name.to_string_lossy().starts_with(PREFIX) || self::owner(&dir) != Some(owner) {
+                continue;
+            }
+            let free = File::open(dir.join(IN_USE)).is_ok_and(|f| f.try_lock().is_ok());
+            if free {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+}
+
+/// De quién es una carpeta; nada si no lo es. Una ajena no se toca ni se mira por dentro.
+fn owner(dir: &Path) -> Option<u32> {
+    let m = std::fs::symlink_metadata(dir).ok().filter(std::fs::Metadata::is_dir)?;
+    #[cfg(unix)]
+    return Some(std::os::unix::fs::MetadataExt::uid(&m));
+    #[cfg(not(unix))]
+    return Some(u32::from(!m.is_dir()));
 }
 
 struct Running(Child);

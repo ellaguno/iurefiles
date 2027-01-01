@@ -57,6 +57,14 @@ be exported to JSON (a full backup, which can be imported) or CSV; the exported 
 With IureTranscribe installed, your meetings show up in the sidebar: each recording with its minutes, summary and
 transcript. Search what was said, and click a line to play it from there.
 
+## Mail attachments
+
+With IureDesk installed, the files people sent you are searchable by name, content, sender or subject, with previews.
+Open one, see its message or save it to a folder; if you already have that file, it says where.
+
+It is **off by default** and turned on mailbox by mailbox. Only messages IureDesk has already downloaded count, their
+text is kept encrypted in a separate index that AI assistants cannot see, and turning a mailbox off deletes it.
+
 ## Search
 
 `contract "in writing" type:pdf client:acme after:2026-01 -draft`

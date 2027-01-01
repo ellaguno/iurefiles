@@ -11,6 +11,14 @@ Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su
 - Ahí se busca en lo que se dijo: cada reunión sale con la frase y su minuto.
 - Copiar, etiquetar o mandar a la papelera una reunión lo hace con todos sus archivos. Un botón agrega su
   carpeta a tu índice, para que aparezcan también en cualquier otra búsqueda.
+- **Anexos del correo de IureDesk.** Los archivos que te mandaron, sin abrir mensaje por mensaje: se buscan por
+  nombre, contenido, remitente o asunto, y se filtran por buzón, persona y tipo. Cada uno con su miniatura y su
+  vista previa.
+- Desde ahí se abren, se ve el correo del que vienen o se guardan en una carpeta. Si ya tienes ese archivo, dice
+  dónde.
+- Está **apagado por omisión** y se enciende buzón por buzón. Solo cuentan los mensajes ya descargados, el texto se
+  guarda cifrado en un índice aparte, los asistentes de IA no lo ven y apagar un buzón lo borra. Pide la versión de
+  IureDesk que siga a esta.
 - En un equipo sin salida de sonido, el audio avanza en silencio en lugar de saltar al final.
 
 ## 0.5.0

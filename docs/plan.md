@@ -314,18 +314,18 @@ Los anexos **no son archivos**: viven dentro de cada mensaje, en el almacén cif
 solo existe si se guardó o, por unos días, si se abrió. IureFiles no abre ese almacén ni pide su llave; se lo
 pregunta a IureDesk por el puente local que ya usa `iuredesk --mcp`.
 
-- **En IureDesk hacen falta dos operaciones nuevas** de solo lectura: listar anexos por páginas (buzón, remitente,
-  asunto, fecha, nombre, tipo, tamaño, huella) y entregar uno. El puente limita cada respuesta a 16 MB y un anexo
-  puede medir 256 MB: se entrega por partes. Solo cuentan los mensajes ya descargados; nada se baja por esto.
+- **Operaciones nuevas en IureDesk**, de solo lectura: los buzones, sus anexos por páginas (remitente, asunto,
+  fecha, nombre, tipo, tamaño) y uno escrito en la ruta que se pida, porque el puente limita cada respuesta a 16 MB y
+  un anexo puede medir 256 MB. Solo cuentan los mensajes ya descargados; nada se baja por esto.
 - **Permiso:** apagado por omisión, y se enciende buzón por buzón.
 - Sección **Anexos del correo**, por buzón, con filtros de remitente, fecha y tipo. Miniatura, vista previa y
   búsqueda dentro del texto como cualquier archivo, y cada uno dice de qué correo viene.
 - Acciones: abrir (una copia de solo lectura), ver el correo, **guardar en una carpeta**. No se renombran ni se
   borran desde aquí: son parte del correo.
-- Un anexo ya guardado se reconoce por su huella: «ya lo tienes en Papeles/Acme».
+- Un anexo ya guardado se reconoce por su contenido: «ya lo tienes en Papeles/Acme».
 - Con IureDesk cerrado se siguen encontrando los ya leídos; abrirlos pide abrir IureDesk.
 - El remitente es un motivo fuerte para sugerir cliente o proyecto.
-- Quedan fuera de la búsqueda por MCP (§7.1) salvo que se enciendan aparte.
+- Quedan fuera de la búsqueda por MCP (§7.1).
 - Vienen de fuera: se leen solo en el proceso aislado, y los ejecutables no se abren.
 
 ## 8. Privacidad y seguridad

@@ -16,6 +16,7 @@ mod filters;
 mod grid;
 mod header;
 mod kinds;
+mod mail;
 mod map;
 mod media;
 mod meet;
@@ -33,7 +34,9 @@ mod thumbs;
 mod tiles;
 mod work;
 
-pub use app::{Blocked, Core, FilesApp, Host};
+pub use app::{Blocked, Core, FilesApp, Host, Sisters};
+pub use iurefiles_engine::mail::{Home as Desk, destroy as forget_mail};
 pub use iurefiles_engine::meetings::Homes;
 pub use iurefiles_ops::Trash;
+pub use mail::desk;
 pub use meet::transcribe;

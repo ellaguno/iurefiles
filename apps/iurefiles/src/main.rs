@@ -17,7 +17,7 @@ use iurefiles_extract::PdfEngine;
 use iurefiles_extract::pool::WorkerCommand;
 use iurefiles_media::Launch;
 use iurefiles_store::{Store, StoreError, StoreKey};
-use iurefiles_ui::{Blocked, Core, FilesApp, Host, Trash};
+use iurefiles_ui::{Blocked, Core, FilesApp, Host, Sisters, Trash};
 
 /// Para pruebas: otra carpeta para el índice, y una llave que no sale del llavero.
 const DIR_VAR: &str = "IUREFILES_DATOS";
@@ -54,10 +54,13 @@ impl Host for Computer {
         let program = std::env::current_exe().map_err(other)?;
         let read = ReadOptions::new(WorkerCommand { program: program.clone(), args: vec!["lector".into()] });
         let media = Launch { program, args: vec!["reproductor".into()] };
-        Core::start(store, &self.dir, read, media, Trash::system(), iurefiles_ui::transcribe(), wake).map_err(other)
+        let desk = iurefiles_ui::desk(self.dir.clone(), Some(key));
+        let sisters = Sisters { transcribe: iurefiles_ui::transcribe(), desk };
+        Core::start(store, &self.dir, read, media, Trash::system(), sisters, wake).map_err(other)
     }
 
     fn wipe(&self) -> Result<(), String> {
+        iurefiles_ui::forget_mail(&self.dir)?;
         match Store::destroy(&self.dir) {
             Ok(()) | Err(StoreError::Missing(_)) => {}
             Err(e) => return Err(e.to_string()),

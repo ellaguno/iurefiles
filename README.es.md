@@ -59,6 +59,14 @@ a JSON (respaldo completo, que se puede importar) o a CSV; el archivo exportado 
 Con IureTranscribe instalado, tus reuniones salen en la barra lateral: la grabación con su minuta, su resumen y su
 transcripción. Se busca en lo que se dijo, y un clic en una frase la toca desde ahí.
 
+## Anexos del correo
+
+Con IureDesk instalado, los archivos que te mandaron se buscan por nombre, contenido, remitente o asunto, con vista
+previa. Se abren, se ve su correo o se guardan en una carpeta; si ya tienes ese archivo, dice dónde.
+
+Está **apagado por omisión** y se enciende buzón por buzón. Solo cuentan los mensajes que IureDesk ya descargó, su
+texto se guarda cifrado en un índice aparte que los asistentes de IA no ven, y apagar un buzón lo borra.
+
 ## Asistentes de IA (MCP)
 
 Un asistente puede buscar en tus archivos y leer su texto, si se lo permites en Ajustes › Asistentes de IA. Está

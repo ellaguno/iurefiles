@@ -436,7 +436,11 @@ fn question_ui(ctx: &Context, q: Question, mut all: bool) -> Option<Dialog> {
                 if newer {
                     t = format!("{t} · {}", pick("newer", "más reciente"));
                 }
-                let place = s.path.parent().map(folder_name).unwrap_or_default();
+                let place = if iurefiles_engine::mail::is_copy(&s.path) {
+                    pick("Your mail", "Tu correo").to_string()
+                } else {
+                    s.path.parent().map(folder_name).unwrap_or_default()
+                };
                 ui.vertical(|ui| {
                     ui.label(t);
                     ui.label(RichText::new(place).small().color(c.text_muted));

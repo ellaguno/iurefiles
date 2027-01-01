@@ -113,6 +113,9 @@ struct Queue {
 
 type Shared = Arc<(Mutex<Queue>, Condvar)>;
 
+/// Consigue el archivo de algo que no está en el disco con esa ruta. Recibe la ruta y su fecha.
+pub type Fetch = Arc<dyn Fn(&str, i64) -> Result<PathBuf, String> + Send + Sync>;
+
 pub struct Previews {
     queue: Shared,
     tx: Sender<Ready>,
@@ -121,14 +124,19 @@ pub struct Previews {
 
 impl Previews {
     pub fn start(store: Arc<Store>, worker: WorkerCommand, wake: Wake) -> std::io::Result<Self> {
+        Self::with(store, worker, None, wake)
+    }
+
+    /// Con `fetch`, las miniaturas son de archivos que primero hay que conseguir.
+    pub fn with(store: Arc<Store>, worker: WorkerCommand, fetch: Option<Fetch>, wake: Wake) -> std::io::Result<Self> {
         let queue = Shared::default();
         let (tx, ready) = channel();
         for (name, pages) in [("miniaturas", false), ("vista", true)] {
             let (q, tx, wake, store) = (Arc::clone(&queue), tx.clone(), Arc::clone(&wake), Arc::clone(&store));
-            let pictures = Pictures::new(worker.clone(), TIMEOUT);
+            let (pictures, fetch) = (Pictures::new(worker.clone(), TIMEOUT), fetch.clone());
             std::thread::Builder::new()
                 .name(name.into())
-                .spawn(move || serve(&store, &q, pages, pictures, &tx, &wake))?;
+                .spawn(move || serve((&store, fetch.as_ref()), &q, pages, pictures, &tx, &wake))?;
         }
         Ok(Self { queue, tx, ready })
     }
@@ -182,7 +190,7 @@ fn next(q: &(Mutex<Queue>, Condvar), pages: bool) -> Option<Job> {
 }
 
 fn serve(
-    store: &Store,
+    from: (&Store, Option<&Fetch>),
     q: &(Mutex<Queue>, Condvar),
     pages: bool,
     mut pictures: Pictures,
@@ -214,7 +222,7 @@ fn serve(
                 text = t.map(|t| t.chars().take(MAX_BODY).collect()).unwrap_or_default();
                 None
             }),
-            Want::Thumb => thumb(store, &mut pictures, &j, &halt),
+            Want::Thumb => thumb(from, &mut pictures, &j, &halt),
             Want::Page { page, px } => pictures
                 .get(&j.path, &j.ext, PictureRequest { page, px, jpeg: false }, &halt)
                 .and_then(|p| p.map(|p| decode(&p.data, p.pages)).transpose()),
@@ -226,7 +234,12 @@ fn serve(
     }
 }
 
-fn thumb(store: &Store, pictures: &mut Pictures, j: &Job, halt: &dyn Fn() -> bool) -> Result<Option<Image>, String> {
+fn thumb(
+    (store, fetch): (&Store, Option<&Fetch>),
+    pictures: &mut Pictures,
+    j: &Job,
+    halt: &dyn Fn() -> bool,
+) -> Result<Option<Image>, String> {
     // Las miniaturas se guardan con el índice; las de lo que no está en él no dejan rastro.
     if j.indexed
         && let Ok(Some(data)) = store.thumb(j.id, j.mtime)
@@ -234,9 +247,11 @@ fn thumb(store: &Store, pictures: &mut Pictures, j: &Job, halt: &dyn Fn() -> boo
         // Vacía: ya se intentó y no se pudo.
         return if data.is_empty() { Err(String::new()) } else { decode(&data, 1).map(Some) };
     }
-    let r = pictures.get(&j.path, &j.ext, PictureRequest { page: 0, px: THUMB_PX, jpeg: true }, halt);
+    let got = fetch.map(|f| f(&j.path.to_string_lossy(), j.mtime)).transpose()?;
+    let path = got.as_deref().unwrap_or(&j.path);
+    let r = pictures.get(path, &j.ext, PictureRequest { page: 0, px: THUMB_PX, jpeg: true }, halt);
     // Si el archivo cambió después de indexarlo, no se guarda con la fecha vieja.
-    let same = j.indexed && mtime(&j.path) == Some(j.mtime);
+    let same = j.indexed && (got.is_some() || mtime(&j.path) == Some(j.mtime));
     match r {
         Ok(None) => Ok(None),
         Ok(Some(p)) => {

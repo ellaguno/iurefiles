@@ -23,6 +23,17 @@ pub fn open(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Un enlace de otra de nuestras aplicaciones.
+pub fn open_link(link: &str) -> std::io::Result<()> {
+    if cfg!(target_os = "macos") {
+        launch(Command::new("open").arg(link))
+    } else if cfg!(windows) {
+        launch(Command::new("explorer").arg(link))
+    } else {
+        launch(Command::new("xdg-open").arg(link))
+    }
+}
+
 /// Muestra el archivo seleccionado en el administrador de archivos.
 pub fn reveal(path: &Path) -> std::io::Result<()> {
     let path = std::path::absolute(path)?;
