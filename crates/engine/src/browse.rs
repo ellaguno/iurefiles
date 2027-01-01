@@ -85,30 +85,56 @@ fn read(store: Option<&Store>, look: Look) -> Result<Listing, String> {
             cut = true;
             break;
         }
-        let path = path.to_string_lossy().into_owned();
-        let remote = remote || iurefiles_scan::only_online(&meta);
-        let rec = FileRecord {
-            id: outside(&path),
-            size: if dir { 0 } else { meta.len() },
-            mtime,
-            ext,
-            kind,
-            status: if remote { Status::Remoto } else { Status::SoloNombre },
-            chars: 0,
-            truncated: false,
-            ms: 0,
-            error: None,
-            scan: false,
-            ocr: false,
-            remote,
-        };
-        rows.push(Row { path, rec, dir });
+        rows.push(row(&path, &meta, remote));
     }
     if let Some(s) = store {
         known(s, &look.dir, &mut rows);
     }
     rows.sort_by_cached_key(|r| Key::new(r, look.sort));
     Ok(Listing { look, rows, cut })
+}
+
+/// Un renglón con lo que dice el disco.
+fn row(path: &Path, meta: &std::fs::Metadata, remote: bool) -> Row {
+    let dir = meta.is_dir();
+    let ext = if dir { String::new() } else { iurefiles_scan::ext_of(path) };
+    let path = path.to_string_lossy().into_owned();
+    let remote = remote || iurefiles_scan::only_online(meta);
+    let rec = FileRecord {
+        id: outside(&path),
+        size: if dir { 0 } else { meta.len() },
+        mtime: iurefiles_scan::mtime(meta),
+        kind: Kind::of_ext(&ext),
+        ext,
+        status: if remote { Status::Remoto } else { Status::SoloNombre },
+        chars: 0,
+        truncated: false,
+        ms: 0,
+        error: None,
+        scan: false,
+        ocr: false,
+        remote,
+    };
+    Row { path, rec, dir }
+}
+
+/// Los renglones de unos archivos sueltos, estén donde estén. Los que ya no existen faltan.
+pub(crate) fn rows(store: &Store, paths: &[PathBuf]) -> HashMap<PathBuf, Row> {
+    let mut by_dir: HashMap<&Path, Vec<(&PathBuf, Row)>> = HashMap::new();
+    for p in paths {
+        if let (Some(dir), Ok(meta)) = (p.parent(), std::fs::metadata(p)) {
+            by_dir.entry(dir).or_default().push((p, row(p, &meta, false)));
+        }
+    }
+    let mut out = HashMap::new();
+    for (dir, all) in by_dir {
+        let remote = iurefiles_scan::is_remote(dir);
+        let (paths, mut rows): (Vec<&PathBuf>, Vec<Row>) = all.into_iter().unzip();
+        rows.iter_mut().filter(|_| remote).for_each(|r| (r.rec.remote, r.rec.status) = (true, Status::Remoto));
+        known(store, dir, &mut rows);
+        out.extend(paths.into_iter().cloned().zip(rows));
+    }
+    out
 }
 
 /// Lo que ya está en el índice conserva su identificador: así tiene texto y miniatura guardada.

@@ -20,6 +20,8 @@ const MAX_PRINT: u64 = 4 << 30;
 /// Los que empiezan distinto no hace falta leerlos enteros.
 const HEAD: u64 = 64 * 1024;
 const BLOCK: usize = 256 * 1024;
+/// Candidatos del mismo tamaño que se comparan con una copia.
+const MAX_SAME: usize = 50;
 const SAVE_EVERY: Duration = Duration::from_secs(2);
 
 /// SHA-256 de los primeros `max` bytes. `None` si no se puede leer o se detuvo.
@@ -62,6 +64,21 @@ pub fn of(store: &Store, path: &str, rec: &FileRecord, stop: &AtomicBool) -> Opt
     let p = digest(path, u64::MAX, stop).filter(|_| unchanged(path, rec))?;
     let _ = store.set_prints(&[(rec.id, rec.mtime, rec.size, p.clone())]);
     Some(p)
+}
+
+/// Los archivos del índice que tienen exactamente lo mismo que `copy`, que no está en él.
+pub(crate) fn same(store: &Store, copy: &Path, stop: &AtomicBool) -> Vec<String> {
+    let size = std::fs::metadata(copy).map_or(0, |m| m.len());
+    let Ok(files) = store.files() else { return Vec::new() };
+    let all: Vec<_> = files.into_iter().filter(|(_, r)| r.size == size && can_print(r)).take(MAX_SAME).collect();
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let Some(print) = digest(copy, u64::MAX, stop) else { return Vec::new() };
+    let mut out: Vec<String> =
+        all.into_iter().filter(|(p, r)| of(store, p, r, stop).as_ref() == Some(&print)).map(|(p, _)| p).collect();
+    out.sort();
+    out
 }
 
 /// Archivos con exactamente el mismo contenido, del más viejo al más nuevo.

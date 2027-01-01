@@ -16,7 +16,7 @@ use iurefiles_engine::Wake;
 use iurefiles_engine::passes::ReadOptions;
 use iurefiles_extract::pool::WorkerCommand;
 use iurefiles_store::{Store, StoreKey};
-use iurefiles_ui::{Blocked, Core, FilesApp, Host, Trash};
+use iurefiles_ui::{Blocked, Core, Desk, FilesApp, Homes, Host, Sisters, Trash, forget_mail};
 
 const WORKER: &str = r#"while read -r l; do
     p=$(echo "$l" | sed 's/.*"path":"\([^"]*\)".*/\1/')
@@ -24,11 +24,19 @@ const WORKER: &str = r#"while read -r l; do
     *'dibujo.html"'*'"picture":'*) echo '{"Ok":{"data":"iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAAAAABawyK/AAAAEElEQVR4nGP4z8DwnwFEAAAT9gP9uKbxygAAAABJRU5ErkJggg==","pages":1}}'; continue ;;
     *'"picture":'*) echo '{"Err":"sin contenido"}'; continue ;;
     *'.xlsx"'*'"view":true'*|*'"view":true'*'.xlsx"'*) echo "{\"Ok\":$(cat "$p")}"; continue ;;
+    *'_minuta.md"'*'"view":true'*|*'"view":true'*'_minuta.md"'*)
+        echo "{\"Ok\":{\"kind\":\"Markdown\",\"text\":\"\",\"blocks\":[{\"kind\":\"Parrafo\",\"text\":\"$(cat "$p")\"}]}}"; continue ;;
     *'"view":true'*)
         echo "{\"Ok\":{\"text\":\"$(cat "$p")\",\"encoding\":\"UTF-8\"}}"; continue ;;
     esac
-    echo "{\"status\":\"leido\",\"text\":\"$(cat "$p")\",\"truncated\":false,\"error\":null}"
+    echo "{\"status\":\"leido\",\"text\":\"$(tr '\n' ' ' <"$p")\",\"truncated\":false,\"error\":null}"
 done"#;
+
+/// Un IureTranscribe de mentira, junto al índice.
+fn homes(index: &Path) -> Homes {
+    let at = |n: &str| index.with_file_name(n);
+    Homes::new(&at("cfg"), &at("datos"), &at("Música"))
+}
 
 struct TestHost {
     dir: PathBuf,
@@ -55,12 +63,17 @@ impl Host for TestHost {
         let trash = Trash::at(self.dir.with_file_name("papelera"));
         #[cfg(not(target_os = "linux"))]
         let trash = Trash::system();
-        Core::start(store, &self.dir, ReadOptions::new(worker), media, trash, wake)
+        let key = StoreKey::from_hex(&self.key.to_hex());
+        let (run, data) = (self.dir.with_file_name("iuredesk"), self.dir.with_file_name("correo"));
+        let desk = Desk { index: self.dir.clone(), key, desk: run, data };
+        let sisters = Sisters { transcribe: Some(homes(&self.dir)), desk: Some(desk) };
+        Core::start(store, &self.dir, ReadOptions::new(worker), media, trash, sisters, wake)
             .map_err(|e| Blocked::Other(e.to_string()))
     }
 
     fn wipe(&self) -> Result<(), String> {
         self.wiped.fetch_add(1, Ordering::Relaxed);
+        forget_mail(&self.dir)?;
         if Store::exists(&self.dir) { Store::destroy(&self.dir).map_err(|e| e.to_string()) } else { Ok(()) }
     }
 
@@ -733,4 +746,188 @@ fn mapa_y_palabras_de_tipo() {
     until(&mut h, "2 archivos · 8 B", true);
     until(&mut h, "Ver en su carpeta", false);
     assert!(!docs.join("v/a.mp4").exists());
+}
+
+#[test]
+fn reuniones() {
+    let d = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(d.path()).unwrap();
+    let docs = root.join("Papeles");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("nota.txt"), "nada que ver").unwrap();
+    let host = host(&root, None);
+    {
+        let s = Store::create(&host.dir, Some(&host.key)).unwrap();
+        let c = iurefiles_engine::Config { sources: vec![docs], ..Default::default() };
+        c.save(&s).unwrap();
+    }
+    let homes = homes(&host.dir);
+    for d in [&homes.config, &homes.data, &homes.recordings] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let file = |n: &str, t: &str| {
+        let p = homes.recordings.join(n);
+        fs::write(&p, t).unwrap();
+        p
+    };
+    let wav = file("Junta 7.wav", "x");
+    file("Junta 7_minuta.md", "Entregar el dictamen");
+    file(
+        "Junta 7.srt",
+        "1\n00:00:01,000 --> 00:00:03,000\nAna: hola\n\n2\n00:01:05,000 --> 00:01:09,000\nAna: el presupuesto queda en cinco mil\n\n",
+    );
+    let old = std::time::SystemTime::now() - Duration::from_secs(86_400);
+    fs::File::options().write(true).open(file("Otra.wav", "x")).unwrap().set_modified(old).unwrap();
+    let jobs = format!(
+        r#"[{{"path":{:?},"durationSecs":125,"meta":{{"title":"Arranque con Acme","participants":"Ana\nLuis"}}}}]"#,
+        wav.to_str().unwrap()
+    );
+    fs::write(homes.data.join("jobs.json"), jobs).unwrap();
+
+    let mut h = window(Arc::clone(&host));
+    until(&mut h, "Reuniones (2)", true);
+    h.get_by_label("Reuniones (2)").click();
+    until(&mut h, "2 reuniones", true);
+    // Se busca en lo que se dijo; queda elegida, con la frase a la vista.
+    type_in(&mut h, "presup");
+    until(&mut h, "1 reunión", true);
+    until(&mut h, "1:05 Ana: el presupuesto queda en cinco mil", true);
+    until(&mut h, "Ana, Luis", true);
+    h.get_by_label("Minuta").click();
+    until(&mut h, "Entregar el dictamen", true);
+    h.get_by_label("Transcripción").click();
+    until(&mut h, "0:01 Ana: hola", true);
+    h.get_by_label("0:01 Ana: hola").click();
+    until(&mut h, "0:01 / –:––", true);
+
+    // Los nombres de sus archivos van juntos.
+    h.key_press(Key::F2);
+    until(&mut h, "Cámbiale el nombre en IureTranscribe", true);
+    h.key_press(Key::Escape);
+    until(&mut h, "2 reuniones", true);
+    #[cfg(target_os = "linux")]
+    {
+        // A la papelera se va completa, y vuelve completa.
+        let files = || fs::read_dir(&homes.recordings).unwrap().count();
+        h.key_press(Key::ArrowDown);
+        until(&mut h, "Resultados, 2 elementos, 1 seleccionados", true);
+        h.key_press(Key::Delete);
+        until(&mut h, "Deshacer", true);
+        assert_eq!(files(), 1);
+        until(&mut h, "Reuniones (1)", true);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+        until(&mut h, "Reuniones (2)", true);
+        assert_eq!(files(), 4);
+    }
+    h.get_by_label("Incluir en todas las búsquedas").click();
+    until(&mut h, "Incluir en todas las búsquedas", false);
+    until(&mut h, "Al día", true);
+    h.get_by_label("Todas (5)").click();
+    h.step();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::F);
+    h.step();
+    type_in(&mut h, "presupuesto");
+    until(&mut h, "1 resultado", true);
+    // Desde una búsqueda cualquiera, la transcripción lleva a su grabación.
+    until(&mut h, "Con su grabación", true);
+    h.get_by_label("Con su grabación").click();
+    until(&mut h, "1:05 Ana: el presupuesto queda en cinco mil", true);
+}
+
+/// Un IureDesk de mentira con dos buzones y dos anexos.
+fn fake_desk(dir: &Path) {
+    use std::io::{BufRead as _, Write as _};
+    fs::create_dir_all(dir).unwrap();
+    let sock = dir.join("s");
+    let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let say = format!(r#"{{"v":1,"token":"t","store":"/s","transport":"unix","path":{sock:?}}}"#);
+    fs::write(dir.join("bridge-1.json"), say).unwrap();
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            let mut q = String::new();
+            std::io::BufReader::new(&c).read_line(&mut q).unwrap();
+            let a = if q.contains("buzones") {
+                r#"{"buzones":[{"id":1,"nombre":"Trabajo","correo":"yo@trabajo.mx"},{"id":2,"nombre":"Casa","correo":"yo@casa.mx"}]}"#
+            } else if q.contains("exportar") {
+                let to = q.split(r#""archivo":""#).nth(1).unwrap().split('"').next().unwrap();
+                fs::write(to, if to.ends_with("sh") { "rm" } else { "la renta del local" }).unwrap();
+                "{}"
+            } else {
+                r#"{"anexos":[
+                {"mensaje":1,"numero":0,"cuenta":1,"nombre":"contrato.txt","tipo":"text/plain","bytes":18,"fecha":1700000000,"de":"Ana Ruiz","correo":"ana@acme.mx","asunto":"Arrendamiento","enviado":false,"id":"1@acme.mx"},
+                {"mensaje":2,"numero":0,"cuenta":1,"nombre":"instala.sh","tipo":"text/plain","bytes":2,"fecha":1700000500,"de":null,"correo":"x@y.z","asunto":"Abre esto","enviado":false,"id":null}
+                ],"siguiente":null}"#
+            };
+            writeln!(c, r#"{{"ok":true,"kind":"data","value":{}}}"#, a.replace('\n', "")).unwrap();
+        }
+    });
+}
+
+#[test]
+fn anexos_del_correo() {
+    let d = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(d.path()).unwrap();
+    let docs = root.join("Papeles");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("ya.txt"), "la renta del local").unwrap();
+    let host = host(&root, None);
+    {
+        let s = Store::create(&host.dir, Some(&host.key)).unwrap();
+        let c = iurefiles_engine::Config { sources: vec![docs], ..Default::default() };
+        c.save(&s).unwrap();
+    }
+    fake_desk(&root.join("iuredesk"));
+    let mut h = window(Arc::clone(&host));
+    // Nada se ve hasta elegir de qué buzones.
+    until(&mut h, "Anexos del correo", true);
+    h.get_by_label("Anexos del correo").click();
+    until(&mut h, "¿De qué buzones quieres ver los anexos?", true);
+    h.get_by_label("Trabajo").click();
+    until(&mut h, "Anexos del correo (2)", true);
+    h.get_by_label("Ver los anexos").click();
+    until(&mut h, "Resultados, 2 elementos", true);
+    until(&mut h, "Arrendamiento", true);
+    until(&mut h, "Por leer", false);
+
+    // Se busca por lo que dicen; el elegido se ve, y se sabe de quién es y que ya lo tengo.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::F);
+    h.step();
+    type_in(&mut h, "renta");
+    until(&mut h, "1 anexo", true);
+    until(&mut h, "Ya lo tienes en", true);
+    until(&mut h, "Ver el correo", true);
+    until(&mut h, "la renta del local", true);
+    // Vive en el correo: aquí no se borra ni cambia de nombre.
+    h.key_press(Key::F2);
+    until(&mut h, "Vive en tu correo", true);
+    h.get_by_label("Ana Ruiz").click();
+    until(&mut h, "Resultados, 1 elementos", true);
+    until(&mut h, "Ana Ruiz ⏷", true);
+    // Al archivo igual se llega con un clic.
+    until(&mut h, "Ya lo tienes en", true);
+    h.get_all_by_label_contains("ya.txt").next().unwrap().click();
+    until(&mut h, "Resultados, 1 elementos, 1 seleccionados", true);
+    until(&mut h, "Ver el correo", false);
+
+    // Un programa no se abre desde aquí.
+    h.get_by_label("Anexos del correo (2)").click();
+    until(&mut h, "Resultados, 2 elementos", true);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::F);
+    h.step();
+    type_in(&mut h, "instala");
+    until(&mut h, "1 anexo", true);
+    h.key_press(Key::Enter);
+    until(&mut h, "Es un programa o trae macros", true);
+
+    // Apagarlo borra lo suyo.
+    h.get_by_label("Buzones").click();
+    until(&mut h, "¿De qué buzones quieres ver los anexos?", true);
+    h.get_by_label("Trabajo").click();
+    until(&mut h, "Anexos del correo", true);
+    let start = Instant::now();
+    while host.dir.join("correo").exists() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

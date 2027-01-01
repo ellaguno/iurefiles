@@ -9,9 +9,9 @@ los nombres salen de él.
 
 ![La ventana de IureFiles](docs/screenshots/1.png)
 
-> **Versión temprana.** Linux primero. Hay compilaciones de Windows y macOS, pero solo para probar.
+> **Versión temprana.** Lo más probado es Linux; los paquetes de Windows y macOS son más nuevos y aún no van firmados.
 
-El plan completo está en [docs/plan.md](docs/plan.md); las mediciones, en [fase 2](docs/fase-2.md),
+El plan completo está en [docs/plan.md](docs/plan.md); las mediciones, en [fase 3](docs/fase-3.md), [fase 2](docs/fase-2.md),
 [fase 1](docs/fase-1.md) y [fase 0](docs/fase-0.md).
 
 ## Instalar en Linux
@@ -26,6 +26,18 @@ cargo build --release -p iurefiles && packaging/linux/instalar.sh
 
 Necesita un llavero (GNOME Keyring o KWallet) y, para el sonido, PipeWire, PulseAudio o ALSA (`pw-cat`, `pacat`
 o `aplay`). `instalar.sh --quitar` desinstala lo que puso `instalar.sh`.
+
+## Instalar en Windows y macOS
+
+También desde iureapps o la [última versión](https://github.com/ellaguno/iurefiles/releases/latest). **Todavía no van
+firmados**, así que el sistema advierte la primera vez:
+
+- **Windows 10 u 11** (`…windows-x64.exe`): si aparece SmartScreen, elige *Más información* y *Ejecutar de todas
+  formas*. Se instala para tu usuario, sin permisos de administrador.
+- **macOS 12 o posterior**, con chip Apple o Intel (`…macos-universal.dmg`): arrastra IureFiles a Aplicaciones y
+  ábrelo; cuando macOS lo bloquee, ve a *Ajustes del Sistema › Privacidad y seguridad* y elige *Abrir de todos modos*.
+
+El `SHA256SUMS` de cada versión sirve para comprobar lo que descargaste.
 
 ## Teclado
 
@@ -53,6 +65,19 @@ Si ya hay algo con ese nombre, pregunta. Lo que se reemplaza va a la papelera.
 Se guardan cifrados junto al índice, nunca dentro de tus archivos, y **siguen al archivo** cuando cambia de nombre
 o de lugar, aunque sea fuera de IureFiles. Si no es seguro cuál archivo es, pregunta en vez de adivinar. Se exportan
 a JSON (respaldo completo, que se puede importar) o a CSV; el archivo exportado no va cifrado.
+
+## Reuniones
+
+Con IureTranscribe instalado, tus reuniones salen en la barra lateral: la grabación con su minuta, su resumen y su
+transcripción. Se busca en lo que se dijo, y un clic en una frase la toca desde ahí.
+
+## Anexos del correo
+
+Con IureDesk instalado, los archivos que te mandaron se buscan por nombre, contenido, remitente o asunto, con vista
+previa. Se abren, se ve su correo o se guardan en una carpeta; si ya tienes ese archivo, dice dónde.
+
+Está **apagado por omisión** y se enciende buzón por buzón. Solo cuentan los mensajes que IureDesk ya descargó, su
+texto se guarda cifrado en un índice aparte que los asistentes de IA no ven, y apagar un buzón lo borra.
 
 ## Asistentes de IA (MCP)
 

@@ -72,6 +72,16 @@ impl Half {
     }
 }
 
+/// Una salida que no suena.
+struct Nowhere;
+
+impl Sink for Nowhere {
+    fn write(&mut self, _: &[i16]) -> bool {
+        true
+    }
+    fn quiet(&mut self) {}
+}
+
 struct Inner {
     base: f64,
     /// Desde cuándo corre el reloj; `None`, detenido.
@@ -84,6 +94,8 @@ struct Inner {
     /// Los procesos, para detenerlos desde fuera.
     children: Vec<Child>,
     quit: bool,
+    /// Este equipo no tiene por dónde sonar.
+    mute: bool,
 }
 
 impl Inner {
@@ -150,14 +162,13 @@ impl Player {
     /// Igual, pero el sonido no va a ninguna parte. Para pruebas.
     #[doc(hidden)]
     pub fn silent(launch: Launch, path: &Path, px: Option<u32>, wake: Wake) -> Self {
-        struct Nowhere;
-        impl Sink for Nowhere {
-            fn write(&mut self, _: &[i16]) -> bool {
-                true
-            }
-            fn quiet(&mut self) {}
-        }
         Self::with_sink(launch, path, px, wake, Arc::new(|_, _| Some(Box::new(Nowhere))))
+    }
+
+    /// Como en un equipo sin salida de sonido, para las pruebas.
+    #[doc(hidden)]
+    pub fn deaf(launch: Launch, path: &Path, px: Option<u32>, wake: Wake) -> Self {
+        Self::with_sink(launch, path, px, wake, Arc::new(|_, _| None))
     }
 
     fn with_sink(launch: Launch, path: &Path, px: Option<u32>, wake: Wake, sink: OpenSink) -> Self {
@@ -273,7 +284,7 @@ impl Player {
             self.known.0 = g.video.error();
         }
         if g.audio.info.is_some() {
-            self.known.1 = g.audio.error();
+            self.known.1 = g.audio.error().or_else(|| g.mute.then(|| "no hay salida de sonido".into()));
         }
         let position = if self.ended { self.duration.unwrap_or(now) } else { now };
         State {
@@ -316,6 +327,7 @@ fn begin(
         frames: VecDeque::new(),
         children: Vec::new(),
         quit: false,
+        mute: false,
     };
     let s = Arc::new(Shared { inner: Mutex::new(inner), changed: Condvar::new(), wake: Arc::clone(wake) });
     let ask = |what| Request { path: path.to_path_buf(), what, start: at };
@@ -460,8 +472,11 @@ fn audio(s: &Shared, i: Info, mut out: Out, from: f64, open: &OpenSink) -> Resul
         }
         if sink.is_none() {
             drop(g);
-            sink = Some(open(i.rate, i.channels).ok_or("no hay salida de sonido")?);
+            let out = open(i.rate, i.channels);
             g = s.lock();
+            // Sin salida el tiempo corre igual: una transcripción se puede seguir en silencio.
+            g.mute = out.is_none();
+            sink = Some(out.unwrap_or_else(|| Box::new(Nowhere)));
             g.audio.ready = true;
             g.start_if_ready();
             s.tell();

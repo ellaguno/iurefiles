@@ -37,6 +37,11 @@ impl Thumbs {
         }
     }
 
+    /// Las que no se pudieron se vuelven a intentar.
+    pub fn retry(&mut self) {
+        self.map.retain(|_, (s, _)| !matches!(s, State::Failed));
+    }
+
     pub fn put(&mut self, ctx: &Context, id: u64, mtime: i64, image: Result<Option<Image>, String>) {
         let frame = ctx.cumulative_frame_nr();
         let state = match image {

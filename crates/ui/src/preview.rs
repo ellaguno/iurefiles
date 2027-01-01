@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Context, RichText, TextureHandle, Ui, vec2};
 use iurefficient_ui::{Icon, icons, pick, segmented, theme};
+use iurefiles_engine::meetings::may_be_talk;
 use iurefiles_engine::{Ask, Image, Row, Want, can_preview, can_read_now, can_view_now, is_indexed};
 use iurefiles_extract::view::{View, ViewKind};
 use iurefiles_extract::{MAX_WEB_PAGES, is_web};
@@ -17,7 +18,9 @@ use crate::app::Core;
 use crate::apps::Apps;
 use crate::commands::Cmd;
 use crate::doc::{Doc, only_first};
+use crate::mail::Note;
 use crate::media::Media;
+use crate::talk::{self, TalkUi};
 use crate::thumbs::texture;
 use crate::{details, kinds, text};
 
@@ -56,6 +59,7 @@ enum Drawing {
 pub struct Preview {
     /// Archivo a la vista y su fecha.
     file: Option<(u64, i64)>,
+    path: Option<std::path::PathBuf>,
     since: Option<Instant>,
     /// Es una página web.
     web: bool,
@@ -76,6 +80,11 @@ pub struct Preview {
     mark: usize,
     jump: bool,
     media: Media,
+    /// La reunión de la que es parte, si se preguntó y la hay.
+    talk: Option<TalkUi>,
+    asked_talk: bool,
+    /// Con la reunión a la vista, aunque este archivo no sea la grabación.
+    with_talk: bool,
     /// El archivo por su contenido, si se muestra así, y si ya se pidió.
     doc: Option<Doc>,
     asked_doc: bool,
@@ -89,6 +98,15 @@ pub struct Preview {
     fetch: bool,
     /// Etiqueta que se tocó, para ver todo lo suyo.
     pub label: Option<u64>,
+    /// Cómo se llama la reunión elegida, si se eligió entre las reuniones.
+    pub meeting: Option<String>,
+    /// De qué mensaje es, si es un anexo del correo.
+    pub note: Option<Note>,
+    /// Hay que volver a pedir la copia del anexo.
+    pub again: bool,
+    /// Un archivo igual al que se quiere ir, o de quién ver todo.
+    pub go: Option<std::path::PathBuf>,
+    pub only: Option<(String, String)>,
 }
 
 impl Preview {
@@ -143,7 +161,20 @@ impl Preview {
         self.body = Some(Body { text: String::new(), blocks: blocks(&body, &marks), body, marks, cut: false });
     }
 
+    pub fn talk(&mut self, path: &std::path::Path, talk: Option<Box<iurefiles_engine::meetings::Talk>>) {
+        if self.path.as_deref() == Some(path) {
+            self.talk = talk.map(TalkUi::new);
+        }
+    }
+
     pub fn doc(&mut self, id: u64, view: Option<Box<View>>, photos: Vec<Option<Image>>, failed: bool) {
+        // La minuta de una reunión también puede ser el archivo elegido.
+        if self.talk_shown()
+            && let Some(t) = &mut self.talk
+        {
+            t.doc(id, view, photos, failed);
+            return;
+        }
         if self.file.is_none_or(|f| f.0 != id) {
             return;
         }
@@ -170,10 +201,13 @@ impl Preview {
         if self.file != Some(file) {
             *self = Self {
                 file: Some(file),
+                path: Some(row.path.clone().into()),
                 since: Some(Instant::now()),
                 web: is_web(&row.rec.ext),
                 tab: self.tab,
                 label: self.label,
+                meeting: self.meeting.take(),
+                note: self.note.take(),
                 ..Self::default()
             };
         }
@@ -189,9 +223,34 @@ impl Preview {
         if ask && self.fetch {
             row.rec = there;
         }
+        if settled && !self.asked_talk && self.note.is_none() && (self.meeting.is_some() || may_be_talk(&row)) {
+            self.asked_talk = true;
+            core.meetings.open(std::path::Path::new(&row.path));
+        }
+        self.with_talk |= self.meeting.is_some();
         let cmd = self.header(ui, &row, query, apps, &core.store.org().now());
         if row.dir {
             return cmd;
+        }
+        if let Some(n) = &self.note {
+            if n.waiting {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(40.0);
+                    ui.add(egui::Spinner::new());
+                });
+                return cmd;
+            }
+            if let Some(f) = &n.fail {
+                let closed = pick(
+                    "The attachment itself is in your mail. Open IureDesk to see it.",
+                    "El anexo está en tu correo. Abre IureDesk para verlo.",
+                );
+                self.again = crate::mail::fail_ui(ui, f, closed);
+                if has_text(&row) {
+                    self.text_ui(ui, &row, query, core, settled);
+                }
+                return cmd;
+            }
         }
         if ask && !self.fetch {
             let label = pick("Download to preview", "Descargar para verlo aquí");
@@ -199,8 +258,12 @@ impl Preview {
             return cmd;
         }
         let row = &row;
+        if self.talk_shown() {
+            self.talk_ui(ui, row, query, core, settled, volume);
+            return cmd;
+        }
         if can_play(&row.rec.ext) {
-            self.media_ui(ui, row, core, settled, volume);
+            self.media_ui(ui, row, core, settled, volume, false);
             return cmd;
         }
         if self.draws_web(row) && !self.on_text(row, query) {
@@ -227,6 +290,25 @@ impl Preview {
         cmd
     }
 
+    /// La grabación enseña su reunión sola; una transcripción o una minuta, si se pide.
+    fn talk_shown(&self) -> bool {
+        let own = |t: &TalkUi| self.path.as_ref().is_some_and(|p| talk::is_media(&t.talk, &p.to_string_lossy()));
+        self.talk.as_ref().is_some_and(|t| self.with_talk || own(t))
+    }
+
+    fn talk_ui(&mut self, ui: &mut Ui, row: &Row, query: &str, core: &Core, settled: bool, volume: &mut u8) {
+        let media = self.talk.as_ref().and_then(|t| t.talk.media.clone()).filter(|m| can_play(&m.rec.ext));
+        if let Some(m) = &media {
+            self.media_ui(ui, m, core, settled, volume, true);
+        }
+        let now = self.media.now();
+        let go = self.talk.as_mut().and_then(|t| t.show(ui, core, query, now));
+        if let (Some(at), Some(m)) = (go, media.filter(|m| !m.rec.remote || m.path == row.path)) {
+            let video = m.rec.kind == Kind::Video;
+            self.media.play_at(ui, std::path::Path::new(&m.path), video, &core.media, *volume, at);
+        }
+    }
+
     /// ¿Se muestra por su contenido? Si el lector no pudo, queda el texto del índice.
     fn by_content(&self, row: &Row) -> bool {
         can_view_now(&row.rec) && !(self.error && row.rec.status == Status::Leido)
@@ -239,7 +321,7 @@ impl Preview {
 
     /// Cómo se llama la primera pestaña, si este archivo tiene dos.
     fn tabs(&self, row: &Row) -> Option<&'static str> {
-        if row.dir || can_play(&row.rec.ext) {
+        if row.dir || can_play(&row.rec.ext) || self.talk_shown() {
             return None;
         }
         if !self.by_content(row) {
@@ -287,28 +369,42 @@ impl Preview {
     fn header(&mut self, ui: &mut Ui, row: &Row, query: &str, apps: &mut Apps, org: &State) -> Option<Cmd> {
         let c = theme::colors(ui);
         let mut cmd = None;
-        let name = row.name();
+        let name = self.meeting.as_deref().unwrap_or(row.name());
         ui.add(egui::Label::new(RichText::new(name).font(theme::semibold_font(ui.ctx(), 15.0))).wrap());
         let facts = details::facts(row, self.doc.as_ref().map(Doc::facts));
         ui.label(RichText::new(facts).font(theme::small_font(ui.ctx())).color(c.text_muted));
-        let path = RichText::new(text::short_path(&row.path)).font(theme::small_font(ui.ctx())).color(c.text_muted);
-        ui.add(egui::Label::new(path).wrap().selectable(true));
+        if let Some(n) = &self.note {
+            let (go, only) = crate::mail::note_ui(ui, n);
+            (self.go, self.only) = (go, only);
+        } else {
+            let path = RichText::new(text::short_path(&row.path)).font(theme::small_font(ui.ctx())).color(c.text_muted);
+            ui.add(egui::Label::new(path).wrap().selectable(true));
+        }
         if let Some(why) = details::why(row) {
             ui.label(RichText::new(why).font(theme::small_font(ui.ctx())).color(c.text_muted).italics());
         }
         if !row.dir {
             self.app_ui(ui, row, apps);
         }
-        if is_indexed(&row.rec) && !row.dir {
+        if is_indexed(&row.rec) && !row.dir && self.note.is_none() {
             cmd = self.labels_ui(ui, row, org);
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button(Cmd::Open.label()).clicked() {
                 cmd = Some(Cmd::Open);
             }
-            for x in [Cmd::Reveal, Cmd::CopyPath] {
+            let more = if self.note.is_some() { [Cmd::SeeMail, Cmd::SaveTo] } else { [Cmd::Reveal, Cmd::CopyPath] };
+            for x in more {
                 if icons::icon_button(ui, x.icon(), x.label(), true).clicked() {
                     cmd = Some(x);
+                }
+            }
+            let more = self.talk.as_ref().is_some_and(|t| t.talk.media.is_some()) && self.meeting.is_none();
+            if more && !can_play(&row.rec.ext) {
+                let (yes, no) =
+                    (pick("With its recording", "Con su grabación"), pick("Only this file", "Solo este archivo"));
+                if ui.button(if self.with_talk { no } else { yes }).clicked() {
+                    self.with_talk = !self.with_talk;
                 }
             }
             if let Some(first) = self.tabs(row) {
@@ -409,7 +505,7 @@ impl Preview {
             ViewKind::Codigo => {
                 if read && settled && !query.trim().is_empty() && self.asked_body.as_deref() != Some(query) {
                     self.asked_body = Some(query.into());
-                    core.finder.ask(Ask::Body { text: query.into(), id: row.rec.id });
+                    core.finder(&row.rec).ask(Ask::Body { text: query.into(), id: row.rec.id });
                 }
                 let Some(doc) = self.doc.as_ref() else { return };
                 let marks = self.body.as_ref().map(|b| same_marks(b, &doc.view.text)).unwrap_or_default();
@@ -449,7 +545,7 @@ impl Preview {
         }
     }
 
-    fn media_ui(&mut self, ui: &mut Ui, row: &Row, core: &Core, settled: bool, volume: &mut u8) {
+    fn media_ui(&mut self, ui: &mut Ui, row: &Row, core: &Core, settled: bool, volume: &mut u8, slim: bool) {
         if !settled {
             return;
         }
@@ -461,7 +557,7 @@ impl Preview {
         let poster = self.shown.as_ref().map(|(_, t)| t);
         // Hay videos con extensión de audio y al revés, pero el panel sigue al nombre.
         let kind = if row.rec.kind == Kind::Audio { Kind::Audio } else { Kind::Video };
-        self.media.show(ui, std::path::Path::new(&row.path), kind, poster, &core.media, volume);
+        self.media.show(ui, std::path::Path::new(&row.path), kind, poster, &core.media, volume, slim);
     }
 
     fn page_ui(&mut self, ui: &mut Ui, row: &Row, core: &Core, settled: bool) {
@@ -584,7 +680,7 @@ impl Preview {
                     core.previews.ask(&row.path, &row.rec, Want::Text);
                 }
             } else {
-                core.finder.ask(Ask::Body { text: query.into(), id: row.rec.id });
+                core.finder(&row.rec).ask(Ask::Body { text: query.into(), id: row.rec.id });
             }
         }
         let Some(b) = &self.body else {

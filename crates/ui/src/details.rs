@@ -2,6 +2,7 @@
 
 use egui::{RichText, Ui, vec2};
 use iurefficient_ui::{pick, theme};
+use iurefiles_engine::mail::Letter;
 use iurefiles_engine::{Row, is_indexed};
 use iurefiles_model::Kind;
 use iurefiles_store::org::State;
@@ -28,7 +29,8 @@ pub fn why(row: &Row) -> Option<&'static str> {
     text::why_no_text(&row.rec).filter(|_| known)
 }
 
-pub fn tip(ui: &mut Ui, row: &Row, apps: &mut Apps, org: &State) {
+/// `letter`: el mensaje, si es un anexo del correo.
+pub fn tip(ui: &mut Ui, row: &Row, apps: &mut Apps, org: &State, letter: Option<&Letter>) {
     let c = theme::colors(ui);
     ui.set_max_width(380.0);
     ui.spacing_mut().item_spacing.y = 3.0;
@@ -36,7 +38,10 @@ pub fn tip(ui: &mut Ui, row: &Row, apps: &mut Apps, org: &State) {
     ui.add(egui::Label::new(RichText::new(row.name()).font(theme::semibold_font(ui.ctx(), 13.0))).wrap());
     let muted = |t: String| egui::Label::new(RichText::new(t).font(small.clone()).color(c.text_muted)).wrap();
     ui.add(muted(facts(row, None)));
-    ui.add(muted(text::short_path(&row.path)));
+    ui.add(muted(match letter {
+        Some(l) => [crate::mail::who(l), l.subject.clone()].join(" · "),
+        None => text::short_path(&row.path),
+    }));
     if let Some(w) = why(row) {
         ui.add(muted(w.into()));
     }

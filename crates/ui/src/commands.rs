@@ -24,6 +24,11 @@ pub enum Cmd {
     NewLabel,
     SaveSearch,
     Repeated,
+    Meetings,
+    /// Los anexos de IureDesk.
+    Mail,
+    SeeMail,
+    SaveTo,
     Lost,
     ExportLinks,
     ImportLinks,
@@ -46,7 +51,7 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 37] = [
+    pub const ALL: [Cmd; 41] = [
         Cmd::Open,
         Cmd::Reveal,
         Cmd::CopyPath,
@@ -65,6 +70,10 @@ impl Cmd {
         Cmd::NewLabel,
         Cmd::SaveSearch,
         Cmd::Repeated,
+        Cmd::Meetings,
+        Cmd::Mail,
+        Cmd::SeeMail,
+        Cmd::SaveTo,
         Cmd::Lost,
         Cmd::ExportLinks,
         Cmd::ImportLinks,
@@ -106,6 +115,10 @@ impl Cmd {
             Cmd::NewLabel => "label.new",
             Cmd::SaveSearch => "search.save",
             Cmd::Repeated => "organize.duplicates",
+            Cmd::Meetings => "apps.meetings",
+            Cmd::Mail => "apps.mail",
+            Cmd::SeeMail => "mail.show",
+            Cmd::SaveTo => "mail.save",
             Cmd::Lost => "organize.lost",
             Cmd::ExportLinks => "organize.export",
             Cmd::ImportLinks => "organize.import",
@@ -148,6 +161,10 @@ impl Cmd {
             Cmd::NewLabel => pick("New tag…", "Nueva etiqueta…"),
             Cmd::SaveSearch => pick("Save this search…", "Guardar esta búsqueda…"),
             Cmd::Repeated => pick("Find duplicate files", "Buscar archivos repetidos"),
+            Cmd::Meetings => pick("See your meetings", "Ver tus reuniones"),
+            Cmd::Mail => pick("See your mail attachments", "Ver los anexos de tu correo"),
+            Cmd::SeeMail => pick("See the message", "Ver el correo"),
+            Cmd::SaveTo => pick("Save to a folder…", "Guardar en una carpeta…"),
             Cmd::Lost => pick("Links whose file is missing", "Vínculos sin encontrar"),
             Cmd::ExportLinks => pick("Export tags and links…", "Exportar etiquetas y vínculos…"),
             Cmd::ImportLinks => pick("Import tags and links…", "Importar etiquetas y vínculos…"),
@@ -188,6 +205,10 @@ impl Cmd {
             Cmd::NewLabel => Icon::Plus,
             Cmd::SaveSearch => Icon::Star,
             Cmd::Repeated => Icon::Sheet,
+            Cmd::Meetings => Icon::Comment,
+            Cmd::Mail => Icon::Attachment,
+            Cmd::SeeMail => Icon::Mail,
+            Cmd::SaveTo => Icon::Save,
             Cmd::Lost => Icon::Warning,
             Cmd::ExportLinks => Icon::Export,
             Cmd::ImportLinks => Icon::Open,
@@ -262,7 +283,14 @@ impl Cmd {
                 | Cmd::Cut
                 | Cmd::Trash
                 | Cmd::Assign
+                | Cmd::SeeMail
+                | Cmd::SaveTo
         )
+    }
+
+    /// Solo tiene sentido con un anexo del correo.
+    pub fn is_of_mail(self) -> bool {
+        matches!(self, Cmd::SeeMail | Cmd::SaveTo)
     }
 
     /// Mientras se escribe, esta tecla es del texto.
@@ -276,9 +304,10 @@ impl Cmd {
 }
 
 /// Lo que muestra la paleta.
-pub fn palette_items(ctx: &egui::Context, has_file: bool) -> Vec<PaletteItem> {
+pub fn palette_items(ctx: &egui::Context, has_file: bool, mail: bool) -> Vec<PaletteItem> {
     Cmd::ALL
         .into_iter()
+        .filter(|c| mail || !c.is_of_mail())
         .map(|c| {
             let item = PaletteItem::new(c.id(), c.label()).icon(c.icon()).enabled(has_file || !c.needs_file());
             match c.shortcut() {

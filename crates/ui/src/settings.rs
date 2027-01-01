@@ -65,6 +65,11 @@ impl SettingsPage {
             if ui.checkbox(&mut spare, label).changed() {
                 m.core.engine.send(Command::SpareBattery(spare));
             }
+            if m.mail.now.installed || m.mail.now.on().next().is_some() {
+                ui.add_space(16.0);
+                section_label(ui, pick("Mail attachments", "Anexos del correo"));
+                m.mailboxes(ui);
+            }
             self.look(ui, m);
             links(ui, m);
             self.assistants.show(ui, m, &config);

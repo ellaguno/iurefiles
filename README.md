@@ -8,10 +8,10 @@ the trash, **only when you ask and with undo**. Everything happens on your compu
 
 ![IureFiles window](docs/screenshots/1.png)
 
-> **Early version.** Linux first. Windows and macOS builds exist, but only for testing.
+> **Early version.** Most tested on Linux; the Windows and macOS packages are newer and not yet signed.
 
 The window is in English and Spanish. The full plan ([docs/plan.md](docs/plan.md)) and the measurements
-([phase 2](docs/fase-2.md), [phase 1](docs/fase-1.md), [phase 0](docs/fase-0.md)) are in Spanish.
+([phase 3](docs/fase-3.md), [phase 2](docs/fase-2.md), [phase 1](docs/fase-1.md), [phase 0](docs/fase-0.md)) are in Spanish.
 
 ## Install on Linux
 
@@ -25,6 +25,18 @@ cargo build --release -p iurefiles && packaging/linux/instalar.sh
 
 It needs a keyring (GNOME Keyring or KWallet) and, for sound, PipeWire, PulseAudio or ALSA (`pw-cat`, `pacat` or
 `aplay`). `instalar.sh --quitar` removes what `instalar.sh` installed.
+
+## Install on Windows and macOS
+
+Also from iureapps or the [latest release](https://github.com/ellaguno/iurefiles/releases/latest). They are **not signed
+yet**, so the system warns you the first time:
+
+- **Windows 10 or 11** (`…windows-x64.exe`): if SmartScreen appears, choose *More info* and *Run anyway*. It installs
+  for your user, without administrator rights.
+- **macOS 12 or later**, Apple silicon or Intel (`…macos-universal.dmg`): drag IureFiles to Applications and open it;
+  when macOS blocks it, go to *System Settings › Privacy & Security* and choose *Open Anyway*.
+
+`SHA256SUMS` in each release lets you check what you downloaded.
 
 ## Keyboard
 
@@ -51,6 +63,19 @@ If there is already something with that name, it asks. What gets replaced goes t
 They are kept encrypted next to the index, never inside your files, and **follow the file** when it is renamed or
 moved, even outside IureFiles. When it is not certain which file it is, IureFiles asks instead of guessing. They can
 be exported to JSON (a full backup, which can be imported) or CSV; the exported file is not encrypted.
+
+## Meetings
+
+With IureTranscribe installed, your meetings show up in the sidebar: each recording with its minutes, summary and
+transcript. Search what was said, and click a line to play it from there.
+
+## Mail attachments
+
+With IureDesk installed, the files people sent you are searchable by name, content, sender or subject, with previews.
+Open one, see its message or save it to a folder; if you already have that file, it says where.
+
+It is **off by default** and turned on mailbox by mailbox. Only messages IureDesk has already downloaded count, their
+text is kept encrypted in a separate index that AI assistants cannot see, and turning a mailbox off deletes it.
 
 ## Search
 

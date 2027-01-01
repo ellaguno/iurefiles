@@ -8,6 +8,7 @@ use iurefiles_store::org::State;
 
 use crate::clip::Clip;
 use crate::kinds;
+use crate::mail::MailUi;
 use crate::thumbs::Thumbs;
 
 /// Lado de cada archivo según el tamaño elegido.
@@ -28,7 +29,7 @@ pub fn show(
     list: &mut ListState,
     (thumbs, previews): (&mut Thumbs, &Previews),
     apps: &mut crate::apps::Apps,
-    (clip, org): (&Clip, &State),
+    (clip, org, mail): (&Clip, &State, &MailUi),
 ) -> Action {
     let c = theme::colors(ui);
     let side = SIDES.get(zoom).copied().unwrap_or(150.0);
@@ -139,7 +140,7 @@ pub fn show(
             p.galley(pos2(rect.center().x, pic.bottom() + 6.0), g, ink);
             let a = ui.interact(rect, body.with(i), Sense::hover());
             a.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, name));
-            a.on_hover_ui(|ui| crate::details::tip(ui, r, apps, org));
+            a.on_hover_ui(|ui| crate::details::tip(ui, r, apps, org, mail.letter(r.rec.id)));
         }
         act.menu = Some(resp);
     });

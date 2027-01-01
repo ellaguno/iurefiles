@@ -21,6 +21,8 @@ pub struct Media {
 
 impl Media {
     /// Dibuja el reproductor. `poster` es la imagen del video mientras no se toca.
+    /// Con `slim` deja lugar para algo más debajo.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -29,6 +31,7 @@ impl Media {
         poster: Option<&TextureHandle>,
         launch: &Launch,
         volume: &mut u8,
+        slim: bool,
     ) {
         let video = kind == Kind::Video;
         let width = ui.available_width();
@@ -54,7 +57,8 @@ impl Media {
         if video {
             let t = self.frame.as_ref().or(poster);
             let ratio = t.map_or(9.0 / 16.0, |t| t.size_vec2().y / t.size_vec2().x.max(1.0));
-            let high = (width * ratio).min((ui.available_height() - 76.0).max(120.0));
+            let most = ui.available_height() * if slim { 0.4 } else { 1.0 };
+            let high = (width * ratio).min((most - 76.0).max(120.0));
             let (rect, r) = ui.allocate_exact_size(vec2(width, high), Sense::click());
             let p = ui.painter_at(rect);
             p.rect_filled(rect, 6.0, Color32::BLACK);
@@ -75,7 +79,7 @@ impl Media {
             toggle |= r.clicked();
             let name = pick("Video", "Video");
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, name));
-        } else {
+        } else if !slim {
             let c = theme::colors(ui);
             let (rect, _) = ui.allocate_exact_size(vec2(width, 120.0), Sense::hover());
             ui.painter().rect_filled(rect, 8.0, c.surface_alt);
@@ -86,8 +90,7 @@ impl Media {
         toggle |= self.controls(ui, &s, volume);
         if toggle {
             if self.player.is_none() {
-                let px = (width * ui.ctx().pixels_per_point()).ceil() as u32;
-                self.open(ui, path, Some(px.next_multiple_of(64).min(MAX_PX)), launch, *volume);
+                self.open(ui, path, Some(picture_px(ui, width)), launch, *volume);
             }
             if let Some(p) = &mut self.player {
                 p.toggle();
@@ -95,6 +98,25 @@ impl Media {
             ui.ctx().request_repaint();
         }
         notes(ui, video, &s);
+    }
+
+    /// Por qué segundo va, y si está sonando.
+    pub fn now(&mut self) -> Option<(f64, bool)> {
+        let s = self.player.as_mut()?.state();
+        Some((s.position, s.playing))
+    }
+
+    /// Toca desde ese segundo.
+    pub fn play_at(&mut self, ui: &Ui, path: &Path, video: bool, launch: &Launch, volume: u8, at: f64) {
+        if self.player.is_none() {
+            let px = video.then(|| picture_px(ui, ui.available_width()));
+            self.open(ui, path, px, launch, volume);
+        }
+        if let Some(p) = &mut self.player {
+            p.set_playing(true);
+            p.seek(at);
+        }
+        ui.ctx().request_repaint();
     }
 
     fn open(&mut self, ui: &Ui, path: &Path, px: Option<u32>, launch: &Launch, volume: u8) {
@@ -159,6 +181,11 @@ impl Media {
     }
 }
 
+fn picture_px(ui: &Ui, width: f32) -> u32 {
+    let px = (width * ui.ctx().pixels_per_point()).ceil() as u32;
+    px.next_multiple_of(64).min(MAX_PX)
+}
+
 /// Lo que no se pudo, dicho una vez.
 fn notes(ui: &mut Ui, video: bool, s: &State) {
     let c = theme::colors(ui);
@@ -193,7 +220,7 @@ fn loudness(pct: u8) -> f32 {
 }
 
 /// `3:07`, `1:02:09`.
-fn clock(s: f64) -> String {
+pub(crate) fn clock(s: f64) -> String {
     let s = s.max(0.0) as u64;
     let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }

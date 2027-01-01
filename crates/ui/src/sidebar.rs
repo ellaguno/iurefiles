@@ -116,7 +116,7 @@ impl Main {
             let mut go: Option<Option<PathBuf>> = None;
 
             if self.section(ui, "carpetas", pick("Folders", "Carpetas")) {
-                let all = self.under.is_none() && self.repeated.is_none();
+                let all = self.under.is_none() && self.repeated.is_none() && !self.meet.on && !self.mail.on;
                 let files = s.ready.then_some(s.files);
                 if row(ui, &|p, r, i, a| icons::paint(p, r, Icon::Inbox, i, a), pick("All", "Todas"), files, all)
                     .clicked()
@@ -152,6 +152,7 @@ impl Main {
                 }
             }
             self.label_sections(ui, s);
+            self.apps_section(ui);
             self.organize_section(ui);
             if self.section(ui, "lugares", pick("Places", "Lugares")) {
                 let mine = |p: &Path| s.sources.iter().any(|s| s.path == p);
@@ -201,7 +202,7 @@ impl Main {
                 }
             }
             if s.kinds.values().any(|n| *n > 0) && self.section(ui, "tipos", pick("Types", "Tipos")) {
-                let n = s.kinds.values().sum();
+                let n: u64 = s.kinds.values().sum();
                 let all = self.kind.is_none();
                 let icon = |p: &_, r, i, a| icons::paint(p, r, Icon::Inbox, i, a);
                 if side_row(ui, icon, pick("All types", "Todos los tipos"), n, all).clicked() {
@@ -213,7 +214,7 @@ impl Main {
                     if (n > 0 || on)
                         && side_row(ui, |p, r, i, a| kinds::paint(p, r, k, i, a), text::kind_label(k), n, on).clicked()
                     {
-                        self.leave_repeated();
+                        self.leave_lists();
                         self.kind = (!on).then_some(k);
                     }
                 }
@@ -287,10 +288,10 @@ pub(crate) fn side_row(
     ui: &mut Ui,
     icon: impl Fn(&egui::Painter, egui::Rect, egui::Color32, egui::Color32),
     label: &str,
-    n: u64,
+    n: impl Into<Option<u64>>,
     on: bool,
 ) -> egui::Response {
-    row(ui, &icon, label, Some(n), on)
+    row(ui, &icon, label, n.into(), on)
 }
 
 fn row(ui: &mut Ui, icon: Paint<'_>, label: &str, n: Option<u64>, on: bool) -> egui::Response {
