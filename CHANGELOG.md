@@ -2,8 +2,14 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
-## Sin publicar
+## 0.6.0
 
+Tus reuniones y los archivos que te mandan por correo, junto a los demás. Y por primera vez, paquetes para Windows y
+macOS.
+
+- **Windows y macOS.** Un instalador para Windows 10 y 11, y una app para macOS con chip Apple o Intel. **Todavía no
+  van firmados** y el sistema advierte la primera vez. En Windows: *Más información › Ejecutar de todas formas*. En
+  macOS: *Ajustes del Sistema › Privacidad y seguridad › Abrir de todos modos*.
 - **Reuniones de IureTranscribe.** Si está instalado, la barra lateral las muestra: un renglón por reunión, con
   su título, participantes y duración, y no cinco archivos sueltos.
 - Al elegir una, la grabación con su **minuta, resumen y transcripción**. Un clic en una frase la toca desde ahí,

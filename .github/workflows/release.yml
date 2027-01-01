@@ -50,8 +50,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: iurefiles-linux-x64
+          pattern: iurefiles-*
+          merge-multiple: true
           path: dist
+      - name: Están todos los paquetes
+        run: |
+          for f in 1-windows-x64.exe 2-macos-universal.{dmg,app.tar.gz} 3-linux-x64.{AppImage,deb,rpm,tar.gz}; do
+            test -s "dist/IureFiles_${TAG#v}_$f"
+          done
       - name: SHA256SUMS
         working-directory: dist
         run: |

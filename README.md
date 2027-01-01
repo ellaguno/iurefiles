@@ -8,7 +8,7 @@ the trash, **only when you ask and with undo**. Everything happens on your compu
 
 ![IureFiles window](docs/screenshots/1.png)
 
-> **Early version.** Linux first. Windows and macOS builds exist, but only for testing.
+> **Early version.** Most tested on Linux; the Windows and macOS packages are newer and not yet signed.
 
 The window is in English and Spanish. The full plan ([docs/plan.md](docs/plan.md)) and the measurements
 ([phase 3](docs/fase-3.md), [phase 2](docs/fase-2.md), [phase 1](docs/fase-1.md), [phase 0](docs/fase-0.md)) are in Spanish.
@@ -25,6 +25,18 @@ cargo build --release -p iurefiles && packaging/linux/instalar.sh
 
 It needs a keyring (GNOME Keyring or KWallet) and, for sound, PipeWire, PulseAudio or ALSA (`pw-cat`, `pacat` or
 `aplay`). `instalar.sh --quitar` removes what `instalar.sh` installed.
+
+## Install on Windows and macOS
+
+Also from iureapps or the [latest release](https://github.com/ellaguno/iurefiles/releases/latest). They are **not signed
+yet**, so the system warns you the first time:
+
+- **Windows 10 or 11** (`…windows-x64.exe`): if SmartScreen appears, choose *More info* and *Run anyway*. It installs
+  for your user, without administrator rights.
+- **macOS 12 or later**, Apple silicon or Intel (`…macos-universal.dmg`): drag IureFiles to Applications and open it;
+  when macOS blocks it, go to *System Settings › Privacy & Security* and choose *Open Anyway*.
+
+`SHA256SUMS` in each release lets you check what you downloaded.
 
 ## Keyboard
 

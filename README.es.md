@@ -9,7 +9,7 @@ los nombres salen de él.
 
 ![La ventana de IureFiles](docs/screenshots/1.png)
 
-> **Versión temprana.** Linux primero. Hay compilaciones de Windows y macOS, pero solo para probar.
+> **Versión temprana.** Lo más probado es Linux; los paquetes de Windows y macOS son más nuevos y aún no van firmados.
 
 El plan completo está en [docs/plan.md](docs/plan.md); las mediciones, en [fase 3](docs/fase-3.md), [fase 2](docs/fase-2.md),
 [fase 1](docs/fase-1.md) y [fase 0](docs/fase-0.md).
@@ -26,6 +26,18 @@ cargo build --release -p iurefiles && packaging/linux/instalar.sh
 
 Necesita un llavero (GNOME Keyring o KWallet) y, para el sonido, PipeWire, PulseAudio o ALSA (`pw-cat`, `pacat`
 o `aplay`). `instalar.sh --quitar` desinstala lo que puso `instalar.sh`.
+
+## Instalar en Windows y macOS
+
+También desde iureapps o la [última versión](https://github.com/ellaguno/iurefiles/releases/latest). **Todavía no van
+firmados**, así que el sistema advierte la primera vez:
+
+- **Windows 10 u 11** (`…windows-x64.exe`): si aparece SmartScreen, elige *Más información* y *Ejecutar de todas
+  formas*. Se instala para tu usuario, sin permisos de administrador.
+- **macOS 12 o posterior**, con chip Apple o Intel (`…macos-universal.dmg`): arrastra IureFiles a Aplicaciones y
+  ábrelo; cuando macOS lo bloquee, ve a *Ajustes del Sistema › Privacidad y seguridad* y elige *Abrir de todos modos*.
+
+El `SHA256SUMS` de cada versión sirve para comprobar lo que descargaste.
 
 ## Teclado
 

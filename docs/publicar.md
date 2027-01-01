@@ -18,18 +18,26 @@ el índice, y PARCHE con correcciones.
 
 | Archivo | Para |
 |---|---|
+| `IureFiles_X.Y.Z_1-windows-x64.exe` | Windows 10 u 11; se instala para el usuario, sin administrador |
+| `IureFiles_X.Y.Z_2-macos-universal.dmg` | macOS 12 o posterior, con chip Apple o Intel |
+| `IureFiles_X.Y.Z_2-macos-universal.app.tar.gz` | Lo mismo, para iureapps |
 | `IureFiles_X.Y.Z_3-linux-x64.AppImage` | Cualquier Linux x64; el que instala iureapps |
 | `IureFiles_X.Y.Z_3-linux-x64.deb` | Debian y Ubuntu |
 | `IureFiles_X.Y.Z_3-linux-x64.rpm` | Fedora y openSUSE |
 | `IureFiles_X.Y.Z_3-linux-x64.tar.gz` | Programa suelto con `instalar.sh` |
 | `SHA256SUMS` | iureapps comprueba con él cada descarga |
 
-iureapps encuentra los instaladores por el final del nombre (`-linux-x64.AppImage`) y toma la última
+iureapps encuentra los instaladores por el final del nombre (`-linux-x64.AppImage`, `-windows-x64.exe`, `-macos-universal.app.tar.gz`) y toma la última
 release que no sea preliminar. Los paquetes se pueden armar en local:
 
 ```bash
 cargo build --release -p iurefiles && packaging/linux/empaquetar.sh
 ```
 
-Cada corrida de CI también deja un ejecutable de Windows y una app de macOS para probar. No van en las
-releases hasta tener certificados con que firmarlos.
+Los de Windows y macOS usan `packaging/windows/empaquetar.sh` (con NSIS) y `packaging/macos/empaquetar.sh`. Cada
+corrida de CI deja todos en su página, para probar antes de publicar.
+
+## Sin firma
+
+Los de Windows y macOS salen sin certificado: el sistema advierte la primera vez, y el README dice cómo seguir.
+Al tener certificados se firma en esos dos guiones, antes de calcular `SHA256SUMS`; en macOS además hay que notarizar.

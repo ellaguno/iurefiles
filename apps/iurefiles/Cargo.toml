@@ -36,6 +36,9 @@ keyring = { workspace = true, features = ["windows-native"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { workspace = true, features = ["apple-native"] }
 
+[build-dependencies]
+winresource = { workspace = true }
+
 [dev-dependencies]
 iurefiles-model = { workspace = true }
 tempfile = { workspace = true }
