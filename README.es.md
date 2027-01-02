@@ -70,6 +70,9 @@ Las **sugerencias** proponen de quién es cada archivo y dicen por qué: su RFC 
 su nombre, los demás de su carpeta ya lo son. Pon en cada cliente, proyecto o contacto los datos con que se reconoce y
 acéptalas de una en una o en bloque. Nada se liga solo y todo se calcula en tu equipo.
 
+Una **regla por carpeta** liga sola lo que llegue a ella: liga la carpeta a su cliente y marca «También lo que llegue
+después».
+
 Si usas **Iurefficient**, trae de ahí tus clientes, contactos y proyectos: se enciende en los ajustes y usa la sesión de
 tus otras apps de la suite. Es lo único que se conecta a internet, y de tus archivos no envía nada.
 

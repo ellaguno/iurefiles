@@ -118,11 +118,19 @@ pub struct Linked {
     /// Lo que el usuario dijo que no es: no se le vuelve a sugerir.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub refused: BTreeSet<u64>,
+    /// De `labels`, las que puso una regla de su carpeta y no el usuario.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub ruled: BTreeSet<u64>,
 }
 
 impl Linked {
     pub fn is_lost(&self) -> bool {
-        matches!(self.place, Place::Lost { .. }) && !self.labels.is_empty()
+        matches!(self.place, Place::Lost { .. }) && !self.labels.is_empty() && !self.only_ruled()
+    }
+
+    /// El usuario no ha dicho nada de él en particular.
+    pub fn only_ruled(&self) -> bool {
+        self.labels == self.ruled
     }
 
     /// Su número en el índice, si está.
@@ -132,6 +140,14 @@ impl Linked {
             _ => None,
         }
     }
+}
+
+/// Todo lo de una carpeta, y de las que tiene dentro, es de alguien.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rule {
+    pub id: u64,
+    pub folder: String,
+    pub label: u64,
 }
 
 /// Una búsqueda guardada.

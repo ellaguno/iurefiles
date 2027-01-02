@@ -561,6 +561,8 @@ pub(crate) struct Main {
     pub undo_toasts: HashMap<u64, u64>,
     /// Lo mismo, de sugerencias contestadas.
     pub hint_toasts: HashMap<u64, Vec<(PathBuf, u64)>>,
+    /// Y de reglas recién creadas: su carpeta y su etiqueta.
+    pub rule_toasts: HashMap<u64, (PathBuf, String)>,
     pub known: Known,
     chrome: Option<WindowChrome>,
     sort: Sort,
@@ -657,6 +659,7 @@ impl Main {
             list_id: None,
             undo_toasts: HashMap::new(),
             hint_toasts: HashMap::new(),
+            rule_toasts: HashMap::new(),
             known: Known::new(),
             chrome,
             sort: Sort::Best,
@@ -776,6 +779,8 @@ impl Main {
                 self.core.ops.undo(Some(op));
             } else if let Some(pairs) = self.hint_toasts.remove(&t) {
                 self.unanswer(pairs);
+            } else if let Some((folder, label)) = self.rule_toasts.remove(&t) {
+                self.undo_rule(&folder, &label);
             }
         }
         if self.prefs != self.saved {
@@ -1214,6 +1219,15 @@ impl Main {
         self.chosen_paths().into_iter().map(PathBuf::from).collect()
     }
 
+    /// ¿Todo lo elegido son carpetas?
+    pub fn chosen_dirs(&self) -> bool {
+        if self.on_map() {
+            return self.map.picked.as_ref().is_some_and(|r| r.dir);
+        }
+        let mut rows = self.chosen_rows().peekable();
+        rows.peek().is_some() && rows.all(|r| r.dir)
+    }
+
     /// El renglón de arriba de lo elegido.
     pub fn first_chosen(&self) -> Option<usize> {
         self.found.as_ref()?.rows.iter().position(|r| self.list.selection.is_selected(r.rec.id))
@@ -1356,6 +1370,7 @@ impl Main {
                     self.toasts.push(Severity::Success, msg, None, 3.0);
                 }
             }
+            (Cmd::Rules, _) => self.show_rules(ctx),
             (Cmd::ExportLinks, _) => self.pick(ctx, Picking::Export),
             (Cmd::ImportLinks, _) => self.pick(ctx, Picking::Import),
             (Cmd::IndexHere, p) => {

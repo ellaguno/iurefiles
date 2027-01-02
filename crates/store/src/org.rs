@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use iurefiles_model::{FileId, Label, LabelKind, Linked, Place, Remote, Saved};
+use iurefiles_model::{FileId, Label, LabelKind, Linked, Place, Remote, Rule, Saved};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -19,9 +19,12 @@ use crate::{Result, analyzer, query, write};
 #[path = "catalog.rs"]
 mod catalog;
 pub use catalog::Synced;
+#[path = "rules.rs"]
+mod rules;
 
 const LABELS: TableDefinition<u64, &[u8]> = TableDefinition::new("labels");
 const LINKED: TableDefinition<u64, &[u8]> = TableDefinition::new("linked");
+const RULES: TableDefinition<u64, &[u8]> = TableDefinition::new("rules");
 const SAVED: TableDefinition<u64, &[u8]> = TableDefinition::new("saved");
 /// Lo que el usuario borró de un catálogo: no vuelve.
 const SKIPPED: TableDefinition<u64, &[u8]> = TableDefinition::new("skipped");
@@ -39,6 +42,24 @@ pub struct Target {
     pub size: u64,
     pub mtime: i64,
     pub node: Option<FileId>,
+}
+
+impl Target {
+    /// Todavía sin nada.
+    fn linked(&self) -> Linked {
+        Linked {
+            id: 0,
+            path: self.path.clone(),
+            size: self.size,
+            mtime: self.mtime,
+            node: self.node,
+            print: None,
+            place: Place::Here(self.at),
+            labels: BTreeSet::new(),
+            refused: BTreeSet::new(),
+            ruled: BTreeSet::new(),
+        }
+    }
 }
 
 /// Lo que consultó un asistente.
@@ -59,6 +80,7 @@ enum Dirty {
     File(u64),
     Saved(u64),
     Skipped(u64),
+    Rule(u64),
 }
 
 /// Todo lo organizado, en un momento dado.
@@ -67,6 +89,7 @@ pub struct State {
     pub labels: BTreeMap<u64, Label>,
     pub files: BTreeMap<u64, Linked>,
     pub saved: BTreeMap<u64, Saved>,
+    pub rules: BTreeMap<u64, Rule>,
     skipped: BTreeMap<u64, Remote>,
     /// Archivos de cada etiqueta que están en el índice; los de un cliente incluyen los de sus
     /// proyectos y contactos.
@@ -133,6 +156,8 @@ impl State {
         self.labels.remove(&id);
         self.dirty.insert(Dirty::Label(id));
         self.orphan(id);
+        let rules: Vec<u64> = self.rules.values().filter(|r| r.label == id).map(|r| r.id).collect();
+        rules.into_iter().for_each(|r| self.remove_rule(r, true));
         let has = |f: &&Linked| f.labels.contains(&id) || f.refused.contains(&id);
         let with: Vec<u64> = self.files.values().filter(has).map(|f| f.id).collect();
         for f in with {
@@ -179,6 +204,7 @@ impl State {
             Some(f) => self.edit(f, |f| {
                 f.labels.remove(&label);
                 f.refused.remove(&label);
+                f.ruled.remove(&label);
                 match yes {
                     Some(true) => f.labels.insert(label),
                     Some(false) => f.refused.insert(label),
@@ -186,17 +212,8 @@ impl State {
                 };
             }),
             None if yes.is_some() => {
-                self.add_file(Linked {
-                    id: 0,
-                    path: t.path.clone(),
-                    size: t.size,
-                    mtime: t.mtime,
-                    node: t.node,
-                    print: None,
-                    place: Place::Here(t.at),
-                    labels: one(yes == Some(true)),
-                    refused: one(yes == Some(false)),
-                });
+                let (labels, refused) = (one(yes == Some(true)), one(yes == Some(false)));
+                self.add_file(Linked { labels, refused, ..t.linked() });
             }
             None => {}
         }
@@ -218,6 +235,7 @@ impl State {
         let Some(f) = self.files.get_mut(&id) else { return };
         let old = f.clone();
         change(f);
+        f.ruled.retain(|l| f.labels.contains(l));
         if *f == old {
             return;
         }
@@ -322,7 +340,7 @@ pub struct Org {
 
 impl Org {
     pub(crate) fn open(db: Database) -> Result<Self> {
-        let all = [LABELS, LINKED, SAVED, SKIPPED, LOG];
+        let all = [LABELS, LINKED, SAVED, SKIPPED, RULES, LOG];
         let tx = db.begin_read()?;
         if tx.open_table(NEXT).is_err() || all.iter().any(|t| tx.open_table(*t).is_err()) {
             let tx = write(&db)?;
@@ -338,6 +356,7 @@ impl Org {
             files: load(&db, LINKED)?,
             saved: load(&db, SAVED)?,
             skipped: load(&db, SKIPPED)?,
+            rules: load(&db, RULES)?,
             next,
             ..State::default()
         };
@@ -367,13 +386,14 @@ impl Org {
         let tx = write(&self.db)?;
         {
             let (mut l, mut f, mut v) = (tx.open_table(LABELS)?, tx.open_table(LINKED)?, tx.open_table(SAVED)?);
-            let mut k = tx.open_table(SKIPPED)?;
+            let (mut k, mut r) = (tx.open_table(SKIPPED)?, tx.open_table(RULES)?);
             for d in dirty {
                 match d {
                     Dirty::Label(id) => save(&mut l, id, s.labels.get(&id))?,
                     Dirty::File(id) => save(&mut f, id, s.files.get(&id))?,
                     Dirty::Saved(id) => save(&mut v, id, s.saved.get(&id))?,
                     Dirty::Skipped(id) => save(&mut k, id, s.skipped.get(&id))?,
+                    Dirty::Rule(id) => save(&mut r, id, s.rules.get(&id))?,
                 }
             }
             tx.open_table(NEXT)?.insert("id", s.next)?;

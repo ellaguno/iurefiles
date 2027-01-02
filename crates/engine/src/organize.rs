@@ -11,7 +11,8 @@ use iurefiles_store::org::{Target, fold};
 use iurefiles_store::{Search, Store};
 use serde::{Deserialize, Serialize};
 
-use crate::Wake;
+use crate::config::Config;
+use crate::{Wake, rules};
 
 /// Archivos que se ligan de una vez al elegir una carpeta.
 const MAX_FOLDER: usize = 100_000;
@@ -31,6 +32,16 @@ pub enum Order {
     Answer {
         pairs: Vec<(PathBuf, u64)>,
         yes: Option<bool>,
+    },
+    /// Todo lo de una carpeta, también lo que llegue después. Si la etiqueta es nueva, la crea.
+    Rule {
+        folder: PathBuf,
+        label: Label,
+    },
+    /// Con `links`, también los vínculos que puso.
+    RemoveRule {
+        id: u64,
+        links: bool,
     },
     Label(Label),
     RemoveLabel(u64),
@@ -93,6 +104,16 @@ pub fn run(store: &Store, o: &Order) -> Res<(u64, u64)> {
     let org = store.org();
     Ok(match o {
         Order::Link { paths, label, on } => {
+            if !on {
+                // Si no, la regla los volvería a ligar.
+                org.change(|s| {
+                    let here = |r: &&iurefiles_model::Rule| {
+                        r.label == label.id && paths.iter().any(|p| p.to_string_lossy() == r.folder)
+                    };
+                    let ids: Vec<u64> = s.rules.values().filter(here).map(|r| r.id).collect();
+                    ids.into_iter().for_each(|id| s.remove_rule(id, true));
+                })?;
+            }
             let (found, skipped) = targets(store, paths)?;
             if found.is_empty() {
                 return Ok((0, skipped));
@@ -115,6 +136,26 @@ pub fn run(store: &Store, o: &Order) -> Res<(u64, u64)> {
                 }
             })?;
             (found.len() as u64, skipped)
+        }
+        Order::Rule { folder, label } => {
+            if !Config::load(store).sources.iter().any(|s| folder.starts_with(s)) {
+                return Ok((0, 1));
+            }
+            let at = folder.to_string_lossy().into_owned();
+            org.change(|s| {
+                let id = if label.id == 0 { s.put_label(label.clone()) } else { label.id };
+                s.put_rule(&at, id)
+            })?;
+            (apply_at(store, &at)?, 0)
+        }
+        Order::RemoveRule { id, links } => {
+            let at = org.now().rules.get(id).map(|r| r.folder.clone());
+            org.change(|s| s.remove_rule(*id, *links))?;
+            // Una regla de más arriba puede alcanzar lo que esta dejó.
+            if let Some(at) = at {
+                apply_at(store, &at)?;
+            }
+            (0, 0)
         }
         Order::Label(l) => {
             org.change(|s| s.put_label(l.clone()))?;
@@ -158,6 +199,13 @@ pub fn run(store: &Store, o: &Order) -> Res<(u64, u64)> {
             import(store, serde_json::from_slice(&std::fs::read(from)?)?)?
         }
     })
+}
+
+/// Lo que no quepa aquí lo liga el siguiente repaso.
+fn apply_at(store: &Store, folder: &str) -> Res<u64> {
+    let s = Search { under: Some(folder.into()), limit: MAX_FOLDER, ..Search::default() };
+    let all = store.records(&store.find(&s)?.ids)?;
+    Ok(rules::apply(store, all.iter().map(|(p, r)| (p, r)))?)
 }
 
 /// Los archivos del índice que hay en `paths`.
@@ -207,7 +255,7 @@ fn found(store: &Store, file: u64, path: &str) -> Res<(u64, u64)> {
             });
         } else {
             s.edit(file, |f| {
-                let (labels, refused) = (std::mem::take(&mut f.labels), std::mem::take(&mut f.refused));
+                let (labels, refused, ruled) = (f.labels.clone(), f.refused.clone(), f.ruled.clone());
                 let place = Place::Here(t.at);
                 *f = Linked {
                     id: file,
@@ -219,6 +267,7 @@ fn found(store: &Store, file: u64, path: &str) -> Res<(u64, u64)> {
                     place,
                     labels,
                     refused,
+                    ruled,
                 };
             });
         }
@@ -238,6 +287,14 @@ struct Backup {
     archivos: Vec<BackupFile>,
     #[serde(default)]
     busquedas: Vec<Saved>,
+    #[serde(default)]
+    reglas: Vec<BackupRule>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct BackupRule {
+    carpeta: String,
+    etiqueta: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -251,6 +308,9 @@ struct BackupFile {
     /// Lo que no es suyo.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     rechazadas: BTreeSet<u64>,
+    /// De sus etiquetas, las que puso una regla.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    por_regla: BTreeSet<u64>,
 }
 
 fn to_backup(s: &iurefiles_store::org::State) -> Backup {
@@ -261,6 +321,7 @@ fn to_backup(s: &iurefiles_store::org::State) -> Backup {
         sha256: f.print.clone().filter(|p| !p.is_empty()),
         etiquetas: f.labels.clone(),
         rechazadas: f.refused.clone(),
+        por_regla: f.ruled.clone(),
     };
     Backup {
         formato: FORMAT.into(),
@@ -268,6 +329,7 @@ fn to_backup(s: &iurefiles_store::org::State) -> Backup {
         etiquetas: s.labels.values().cloned().collect(),
         archivos: s.files.values().map(file).collect(),
         busquedas: s.saved.values().cloned().collect(),
+        reglas: s.rules.values().map(|r| BackupRule { carpeta: r.folder.clone(), etiqueta: r.label }).collect(),
     }
 }
 
@@ -310,7 +372,17 @@ fn import(store: &Store, b: Backup) -> Res<(u64, u64)> {
             let client = l.client.and_then(|c| ids.get(&c).copied());
             ids.insert(old, s.put_label(Label { id: 0, client, ..l }));
         }
+        // Antes que los archivos: crear una regla olvida lo que se dijo que no.
+        for r in &b.reglas {
+            let Some(label) = ids.get(&r.etiqueta) else { continue };
+            let kind = |l: &u64| s.labels.get(l).map(|l| l.kind);
+            let taken = s.rules_at(&r.carpeta).any(|o| kind(&o.label) == kind(label));
+            if !taken {
+                s.put_rule(&r.carpeta, *label);
+            }
+        }
         for f in b.archivos {
+            let by_rule: BTreeSet<u64> = f.por_regla.iter().filter_map(|l| ids.get(l).copied()).collect();
             let labels: BTreeSet<u64> = f.etiquetas.iter().filter_map(|l| ids.get(l).copied()).collect();
             // Con el mismo tamaño y fecha es el mismo; si cambió, lo dirá su contenido.
             match here.get(f.ruta.as_str()).filter(|t| (t.size, t.mtime) == (f.bytes, f.modificado)) {
@@ -320,10 +392,15 @@ fn import(store: &Store, b: Backup) -> Res<(u64, u64)> {
                             s.mark(t, *l, Some(false));
                         }
                     }
-                    labels.iter().for_each(|l| s.link(t, *l, true));
+                    let had = s.at_path(&t.path).map(|f| f.labels.clone()).unwrap_or_default();
+                    labels.iter().filter(|l| !had.contains(l)).for_each(|l| s.link(t, *l, true));
+                    if let Some(id) = s.at_path(&t.path).map(|f| f.id) {
+                        s.edit(id, |f| f.ruled.extend(by_rule.difference(&had)));
+                    }
                     n += u64::from(!labels.is_empty());
                 }
-                None if !labels.is_empty() => {
+                // Lo que solo puso una regla, ella lo vuelve a poner.
+                None if labels != by_rule => {
                     let print = f.sha256.as_deref().filter(|p| !p.is_empty());
                     let twice = |o: &&Linked| match o.here() {
                         None => o.path == f.ruta,
@@ -343,6 +420,7 @@ fn import(store: &Store, b: Backup) -> Res<(u64, u64)> {
                             place: Place::Lost { mark: 0, maybe: Vec::new() },
                             labels,
                             refused: BTreeSet::new(),
+                            ruled: by_rule,
                         }),
                     }
                     away += 1;
@@ -358,5 +436,8 @@ fn import(store: &Store, b: Backup) -> Res<(u64, u64)> {
             }
         }
     })?;
+    for r in b.reglas {
+        apply_at(store, &r.carpeta)?;
+    }
     Ok((n, away))
 }

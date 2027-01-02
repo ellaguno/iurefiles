@@ -2,7 +2,7 @@
 
 mod org;
 
-pub use org::{FileId, Label, LabelKind, Linked, Place, Remote, Saved};
+pub use org::{FileId, Label, LabelKind, Linked, Place, Remote, Rule, Saved};
 use serde::{Deserialize, Serialize};
 
 /// Familia de un archivo, por su extensión.

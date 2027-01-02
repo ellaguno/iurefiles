@@ -356,7 +356,13 @@ impl Preview {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
             for l in &labels {
-                let tip = pick("See everything with this", "Ver todo lo que la tiene");
+                let all = pick("See everything with this", "Ver todo lo que la tiene");
+                let by_rule = org.at_path(&row.path).is_some_and(|f| f.ruled.contains(&l.id));
+                let tip = if by_rule {
+                    format!("{}\n{all}", pick("Linked by a folder rule", "La puso la regla de su carpeta"))
+                } else {
+                    all.to_string()
+                };
                 if crate::organize::chip(ui, l, false).on_hover_text(tip).clicked() {
                     self.label = Some(l.id);
                 }

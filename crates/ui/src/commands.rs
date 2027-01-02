@@ -33,6 +33,8 @@ pub enum Cmd {
     SeeMail,
     SaveTo,
     Lost,
+    /// Lo que se liga solo por estar en una carpeta.
+    Rules,
     ExportLinks,
     ImportLinks,
     Back,
@@ -54,7 +56,7 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 43] = [
+    pub const ALL: [Cmd; 44] = [
         Cmd::Open,
         Cmd::Reveal,
         Cmd::CopyPath,
@@ -80,6 +82,7 @@ impl Cmd {
         Cmd::SeeMail,
         Cmd::SaveTo,
         Cmd::Lost,
+        Cmd::Rules,
         Cmd::ExportLinks,
         Cmd::ImportLinks,
         Cmd::Back,
@@ -127,6 +130,7 @@ impl Cmd {
             Cmd::SeeMail => "mail.show",
             Cmd::SaveTo => "mail.save",
             Cmd::Lost => "organize.lost",
+            Cmd::Rules => "organize.rules",
             Cmd::ExportLinks => "organize.export",
             Cmd::ImportLinks => "organize.import",
             Cmd::Back => "go.back",
@@ -177,6 +181,7 @@ impl Cmd {
             Cmd::SeeMail => pick("See the message", "Ver el correo"),
             Cmd::SaveTo => pick("Save to a folder…", "Guardar en una carpeta…"),
             Cmd::Lost => pick("Links whose file is missing", "Vínculos sin encontrar"),
+            Cmd::Rules => pick("Folder rules", "Reglas por carpeta"),
             Cmd::ExportLinks => pick("Export tags and links…", "Exportar etiquetas y vínculos…"),
             Cmd::ImportLinks => pick("Import tags and links…", "Importar etiquetas y vínculos…"),
             Cmd::Back => pick("Back", "Atrás"),
@@ -223,6 +228,7 @@ impl Cmd {
             Cmd::SeeMail => Icon::Mail,
             Cmd::SaveTo => Icon::Save,
             Cmd::Lost => Icon::Warning,
+            Cmd::Rules => Icon::Folder,
             Cmd::ExportLinks => Icon::Export,
             Cmd::ImportLinks => Icon::Open,
             Cmd::Back => Icon::ChevronLeft,

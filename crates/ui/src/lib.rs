@@ -27,6 +27,7 @@ mod pane;
 mod pathbar;
 mod preview;
 mod repeated;
+mod rules;
 mod settings;
 mod sidebar;
 mod strata;

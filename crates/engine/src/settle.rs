@@ -13,7 +13,7 @@ use iurefiles_scan::{Found, Scan, file_id};
 use iurefiles_store::{Result, Store};
 
 use crate::passes::Known;
-use crate::prints;
+use crate::{prints, rules};
 
 /// Candidatos que se ofrecen.
 const MAX_MAYBE: usize = 8;
@@ -211,12 +211,18 @@ pub fn settle(store: &Store, known: &Known, root: &Path, scan: &Scan, mark: u64)
     });
     let moved: Vec<Linked> = moved.collect();
     if !moved.is_empty() {
+        let went: Vec<(&Linked, &str)> = moved
+            .iter()
+            .filter_map(|f| Some((now.files.get(&f.id)?, f.path.as_str())))
+            .filter(|(old, new)| old.path != *new)
+            .collect();
+        rules::follow(store, &went)?;
         store.org().change(|o| {
             for new in moved {
                 // Las etiquetas pudieron cambiar mientras tanto.
                 o.edit(new.id, |f| {
-                    let (labels, refused) = (std::mem::take(&mut f.labels), std::mem::take(&mut f.refused));
-                    *f = Linked { labels, refused, ..new };
+                    let (labels, refused, ruled) = (f.labels.clone(), f.refused.clone(), f.ruled.clone());
+                    *f = Linked { labels, refused, ruled, ..new };
                 });
             }
         })?;
@@ -232,6 +238,7 @@ pub fn moved(store: &Store, known: &Known, moves: &[(PathBuf, PathBuf)]) -> Resu
         let rest = old.strip_prefix(from).ok()?;
         Some(if rest.as_os_str().is_empty() { to.clone() } else { to.join(rest) })
     };
+    rules::moved(store, place)?;
     let here = |f: &&Linked| matches!(f.place, Place::Here(_) | Place::Outside);
     let all: Vec<(u64, String)> = now
         .files

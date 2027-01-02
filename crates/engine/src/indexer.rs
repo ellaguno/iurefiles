@@ -15,7 +15,7 @@ use iurefiles_store::Store;
 use crate::config::{Assistants, Config, SourceError, clean};
 use crate::passes::{Known, ReadOptions};
 use crate::watch::Watch;
-use crate::{Wake, power, prints, settle};
+use crate::{Wake, power, prints, rules, settle};
 
 /// Los cambios suelen llegar en ráfaga: se espera a que pase, pero no para siempre.
 const SETTLE: Duration = Duration::from_secs(2);
@@ -179,6 +179,7 @@ impl Engine {
             battery: power::on_battery(),
             power_at: Instant::now(),
             purge: false,
+            swept: false,
         };
         let thread = std::thread::Builder::new().name("indexador".into()).spawn(move || ix.run(&rx))?;
         Ok(Self { tx, shared, own, thread: Some(thread) })
@@ -259,6 +260,8 @@ struct Indexer {
     power_at: Instant,
     /// Lo que desaparezca en el próximo repaso se quita también del disco (cambió una exclusión).
     purge: bool,
+    /// Ya se olvidó lo que desapareció y solo estaba ligado por una regla.
+    swept: bool,
 }
 
 impl Indexer {
@@ -369,6 +372,7 @@ impl Indexer {
                     .known
                     .moved(&self.store, &v, |p| c.sources.iter().any(|s| p.starts_with(s)) && !p.starts_with(&own));
                 let r = r.and_then(|_| settle::moved(&self.store, &self.known, &v));
+                let r = r.and_then(|()| rules::apply(&self.store, self.known.files.iter()).map(|_| ()));
                 self.changed(r);
             }
             Msg::Do(Command::Gone(v)) => {
@@ -442,9 +446,17 @@ impl Indexer {
             r => r,
         };
         let res = res.and_then(|c| settle::settle(&self.store, &self.known, root, &scan, mark).map(|()| c));
+        let under = self.known.files.iter().filter(|(p, _)| Path::new(p).starts_with(root));
+        let res = res.and_then(|c| rules::apply(&self.store, under).map(|_| c));
         // Para poder decir de cuándo es lo que se sabe.
         let _ = self.store.set_meta(CHECKED, &now_millis().to_string());
         if self.roots.values().all(|r| !r.scanning && !r.now) {
+            // Una vez, con todo recorrido: antes, lo que falta en una carpeta puede estar en otra.
+            if !std::mem::replace(&mut self.swept, true)
+                && let Err(e) = self.store.org().change(|s| s.forget_ruled())
+            {
+                self.fail(&e);
+            }
             self.purge = false;
         }
         match res {

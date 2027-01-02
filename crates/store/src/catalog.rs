@@ -129,6 +129,7 @@ impl State {
         let mut used: HashSet<u64> =
             self.files.values().flat_map(|f| f.labels.iter().chain(&f.refused)).copied().collect();
         used.extend(self.saved.values().filter_map(|s| s.label));
+        used.extend(self.rules.values().map(|r| r.label));
         let as_it_came = |l: &Label| {
             l.remote.as_ref().is_some_and(|r| {
                 r.instance == instance

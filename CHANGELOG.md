@@ -2,6 +2,14 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
+## Sin publicar
+
+- **Reglas por carpeta.** Al etiquetar o ligar una carpeta, marca **También lo que llegue después a esta carpeta** y lo
+  nuevo se liga solo, también en sus subcarpetas. Gana la carpeta más cercana, y lo que digas de un archivo en
+  particular siempre manda.
+- Las reglas se ven y se quitan en **Organizar › Reglas por carpeta**, con o sin los vínculos que pusieron. Si la
+  carpeta cambia de nombre o de lugar, la regla la sigue.
+
 ## 0.7.0
 
 IureFiles reconoce de quién es cada archivo, y te dice por qué.

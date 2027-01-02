@@ -160,6 +160,11 @@ pub(crate) struct Assign {
     fresh: bool,
     /// Lo que se acaba de marcar, mientras el organizador termina.
     marked: HashMap<u64, bool>,
+    /// Son carpetas del índice: se puede pedir que lo que llegue después también.
+    folders: bool,
+    always: bool,
+    /// Lo que se ligó desde esta ventanita, por si después se marca `always`.
+    linked: Vec<Label>,
 }
 
 /// Para crear o cambiar una etiqueta.
@@ -348,6 +353,14 @@ impl Main {
         if row_with(ui, Icon::Sheet, copies, self.repeated.is_some()).clicked() {
             self.run(&ctx, Cmd::Repeated);
         }
+        if !now.rules.is_empty() {
+            let folder = |p: &_, r, ink, a| icons::paint(p, r, Icon::Folder, ink, a);
+            let r = side_row(ui, folder, Cmd::Rules.label(), now.rules.len() as u64, false);
+            let tip = pick("What is linked by itself when it arrives", "Lo que se liga solo cuando llega");
+            if r.on_hover_text(tip).clicked() {
+                self.run(&ctx, Cmd::Rules);
+            }
+        }
         if now.lost > 0 {
             let warn = theme::colors(ui).warning;
             let name = pick("Not found", "Sin encontrar");
@@ -406,8 +419,13 @@ impl Main {
     pub(crate) fn ask_assign(&mut self) {
         let paths = self.chosen();
         if !paths.is_empty() {
+            let status = self.core.engine.status();
+            let folders = self.chosen_dirs() && paths.iter().all(|p| self.is_indexed(p, &status));
+            let ruled = |p: &PathBuf| self.shelf.now.rules_at(&p.to_string_lossy()).next().is_some();
+            let always = folders && paths.iter().any(ruled);
+            let (typed, marked) = (String::new(), HashMap::new());
             self.dialog =
-                Some(Dialog::Assign(Assign { paths, typed: String::new(), fresh: true, marked: HashMap::new() }));
+                Some(Dialog::Assign(Assign { paths, typed, fresh: true, marked, folders, always, linked: Vec::new() }));
         }
     }
 
@@ -461,6 +479,7 @@ impl Main {
                 }
                 m
             }
+            Order::Rule { .. } | Order::RemoveRule { .. } => return self.ruled(&o),
             Order::Export(p) => {
                 format!("{} «{}» · {}", pick("Exported to", "Exportado a"), folder_name(p), text::files(o.n))
             }
@@ -505,6 +524,7 @@ impl Main {
             rows.iter().filter(|l| self.shelf.plain(l.id).first() == Some(&typed)).map(|l| l.kind).collect();
         let name = a.typed.split_whitespace().collect::<Vec<_>>().join(" ");
         let (mut toggle, mut create, mut done) = (None, None, false);
+        let was = a.always;
         let closed = modal(ctx, "ligar", 400.0, |ui| {
             let c = theme::colors(ui);
             let what = match a.paths.as_slice() {
@@ -564,9 +584,26 @@ impl Main {
                     _ => done = true,
                 }
             }
+            if a.folders {
+                ui.add_space(6.0);
+                let t = if a.paths.len() == 1 {
+                    pick("Also what arrives in this folder later", "También lo que llegue después a esta carpeta")
+                } else {
+                    pick("Also what arrives in these folders later", "También lo que llegue después a estas carpetas")
+                };
+                ui.checkbox(&mut a.always, t).on_hover_text(pick(
+                    "It is linked by itself, including subfolders. What you say about a particular file always wins.",
+                    "Se liga solo, también en sus subcarpetas. Lo que digas de un archivo en particular siempre manda.",
+                ));
+            }
             ui.add_space(12.0);
             buttons(ui, |ui| done |= primary_button(ui, pick("Done", "Listo")).clicked());
         });
+        if was && !a.always {
+            self.stop_rules(&a.paths);
+        } else if !was && a.always {
+            self.send_rules(&a.paths, &a.linked);
+        }
         let next = match (toggle, create) {
             (Some((l, on)), _) => {
                 a.marked.insert(l.id, on);
@@ -576,7 +613,15 @@ impl Main {
             _ => None,
         };
         if let Some((label, on)) = next {
-            self.core.org.send(Order::Link { paths: a.paths.clone(), label, on });
+            if on && a.always {
+                self.send_rules(&a.paths, &[label]);
+            } else {
+                a.linked.retain(|l| (l.kind, &l.name) != (label.kind, &label.name));
+                if on {
+                    a.linked.push(label.clone());
+                }
+                self.core.org.send(Order::Link { paths: a.paths.clone(), label, on });
+            }
             // Listo para escribir la siguiente.
             a.typed.clear();
             a.fresh = true;
@@ -817,7 +862,10 @@ fn marks(s: &State, paths: &[PathBuf]) -> HashMap<u64, Mark> {
             }
         }
     }
-    let all = |c| if c == paths.len() { Mark::All } else { Mark::Some };
+    for p in paths {
+        s.rules_at(&p.to_string_lossy()).for_each(|r| *n.entry(r.label).or_default() += 1);
+    }
+    let all = |c| if c >= paths.len() { Mark::All } else { Mark::Some };
     some.into_iter().map(|l| (l, Mark::Some)).chain(n.into_iter().map(|(l, c)| (l, all(c)))).collect()
 }
 

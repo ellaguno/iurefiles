@@ -18,6 +18,7 @@ pub mod places;
 mod power;
 mod previews;
 pub mod prints;
+mod rules;
 mod settle;
 pub mod suggest;
 mod watch;

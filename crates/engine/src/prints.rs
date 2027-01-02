@@ -192,7 +192,8 @@ pub(crate) fn linked(store: &Store, stop: &AtomicBool, budget: Duration) -> iure
     let start = Instant::now();
     let mut done = Vec::new();
     let missing =
-        now.files.values().filter(|f| f.print.is_none() && !f.labels.is_empty()).filter_map(|f| Some((f, f.here()?)));
+        // Lo que solo liga una regla no se lee entero por si acaso: la regla lo vuelve a ligar.
+        now.files.values().filter(|f| f.print.is_none() && !f.only_ruled()).filter_map(|f| Some((f, f.here()?)));
     for (f, at) in missing {
         if start.elapsed() > budget || stop.load(Ordering::Relaxed) {
             break;

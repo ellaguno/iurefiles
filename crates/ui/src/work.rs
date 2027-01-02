@@ -15,6 +15,7 @@ use crate::app::{Main, folder_name};
 use crate::clip::Asked;
 use crate::commands::Cmd;
 use crate::organize::{Assign, Edit};
+use crate::rules::Rules;
 use crate::text;
 
 /// Lo que dura menos que esto no enseña su avance.
@@ -41,6 +42,7 @@ pub(crate) enum Dialog {
         fresh: bool,
     },
     Lost,
+    Rules(Rules),
     SignIn(SignIn),
     /// Se soltaron aquí desde otra aplicación.
     Dropped {
@@ -283,6 +285,7 @@ impl Main {
             Dialog::Label(e) => self.edit_ui(ctx, e),
             Dialog::Save { saved, fresh } => self.save_ui(ctx, saved, fresh),
             Dialog::Lost => self.lost_ui(ctx),
+            Dialog::Rules(r) => self.rules_ui(ctx, r),
             Dialog::SignIn(s) => self.sign_in_ui(ctx, s),
         };
         if keep.is_none() {

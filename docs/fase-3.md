@@ -8,7 +8,7 @@ En construcción. Lo que pide el [plan](plan.md) y cómo va.
 | Anexos del correo de IureDesk (§7.3) | Lista, probada con correo de ejemplo; pide una versión de IureDesk con las operaciones nuevas |
 | Sugerencias con motivo (§6.1) | Lista con los clientes, proyectos y contactos creados aquí; probada con archivos de ejemplo |
 | Catálogo de Iurefficient (§6.1) | Lista con clientes, contactos y proyectos; probada con una instancia de mentira |
-| Reglas por carpeta (§6.1) | Falta |
+| Reglas por carpeta (§6.1) | Listas |
 | Subir copia, panel en IureDesk y filtros de entidades por MCP | Falta |
 
 ## Reuniones
@@ -77,6 +77,20 @@ remitente de un correo como motivo.
 - Dos cuentas de la misma instancia no se encienden a la vez: verían cosas distintas.
 
 **Falta:** una instancia real, y traer tickets, leads y oportunidades, que pide §6.1.
+
+## Reglas por carpeta
+
+- «Todo lo de `Clientes/Acme` es de Acme». La crea el usuario al ligar una carpeta; se aplica a lo que hay y, en cada
+  repaso, a lo que llega.
+- Cada vínculo recuerda si lo puso una regla. Por eso se pueden quitar juntos, y por eso la regla nunca toca lo que dijo
+  el usuario: ni agrega un segundo cliente ni devuelve lo que se quitó.
+- Por archivo hay un cliente y un proyecto por regla: gana la carpeta más cercana, y un proyecto ya dice de qué cliente
+  es. Las etiquetas y los contactos se suman.
+- Al salir de la carpeta el vínculo sigue al archivo. Si entra a la de otro cliente, cambia de dueño.
+- Renombrar o mover la carpeta se lleva la regla. Por fuera de IureFiles, solo si la carpeta vieja ya no está y todo lo
+  suyo apareció junto en otra.
+- Lo que se borra y solo tenía vínculos de reglas no sale en «Sin encontrar», y no se lee entero para sacar su huella: si
+  cambia de disco fuera de su carpeta, pierde ese vínculo.
 
 ## Lo que falta probar de las reuniones
 
