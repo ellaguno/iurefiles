@@ -35,6 +35,8 @@ pub struct Config {
     /// No leer contenido con batería.
     pub spare_battery: bool,
     pub assistants: Assistants,
+    /// Que IureDesk muestre, junto a un correo, los archivos ligados a esa persona.
+    pub desk: bool,
 }
 
 impl Default for Config {
@@ -45,6 +47,7 @@ impl Default for Config {
             paused: false,
             spare_battery: true,
             assistants: Assistants::default(),
+            desk: false,
         }
     }
 }

@@ -9,7 +9,8 @@ En construcción. Lo que pide el [plan](plan.md) y cómo va.
 | Sugerencias con motivo (§6.1) | Lista con los clientes, proyectos y contactos creados aquí; probada con archivos de ejemplo |
 | Catálogo de Iurefficient (§6.1) | Lista con clientes, contactos y proyectos; probada con una instancia de mentira |
 | Reglas por carpeta (§6.1) | Listas |
-| Subir copia, panel en IureDesk y filtros de entidades por MCP | Falta |
+| Panel en IureDesk (§7) | Listo; pide una versión de IureDesk con el panel |
+| Subir copia y filtros de entidades por MCP | Falta |
 
 ## Reuniones
 
@@ -91,6 +92,17 @@ remitente de un correo como motivo.
   suyo apareció junto en otra.
 - Lo que se borra y solo tenía vínculos de reglas no sale en «Sin encontrar», y no se lee entero para sacar su huella: si
   cambia de disco fuera de su carpeta, pierde ese vínculo.
+
+## Panel en IureDesk
+
+- IureDesk pregunta por el mismo paso que `iurefiles --mcp` (`crates/mcp/src/bridge.rs`), con `"app": "iuredesk"`, y
+  tiene su propio permiso (`Config::desk`), apagado por omisión. Un asistente no llega ahí: nunca recibe rutas.
+- Reconoce a la persona por su **correo completo** entre los datos de un cliente o contacto, y por la ficha que da
+  Iurefficient (instancia y número; sin catálogo, el nombre completo). El nombre del remitente no se usa: cualquiera
+  puede ponerse el de otro.
+- Contesta hasta 4 grupos de 12 archivos, del más nuevo al más viejo, con el proyecto antes que su cliente y sin repetir.
+- Solo con la ventana de IureFiles abierta. Con IureDesk en el equipo, el paso se abre aunque no haya permiso: así
+  IureDesk sabe si ofrecer abrirla o encenderlo.
 
 ## Lo que falta probar de las reuniones
 

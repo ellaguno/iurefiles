@@ -330,7 +330,10 @@ fn secciones_plegables() {
 
 /// Abre la ventana en una carpeta con cosas, con el teclado en la lista.
 fn with_folder(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, Harness<'static>) {
-    let d = tempfile::tempdir().unwrap();
+    with_folder_at(tempfile::tempdir().unwrap(), files)
+}
+
+fn with_folder_at(d: tempfile::TempDir, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, Harness<'static>) {
     let docs = fs::canonicalize(d.path()).unwrap().join("Papeles");
     for (p, text) in files {
         fs::create_dir_all(docs.join(p).parent().unwrap()).unwrap();
@@ -930,4 +933,48 @@ fn anexos_del_correo() {
         h.step();
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// IureDesk pregunta por los archivos de alguien: solo con permiso, y puede pedir verlos aquí.
+#[test]
+fn permiso_para_iuredesk() {
+    let d = tempfile::tempdir().unwrap();
+    // IureDesk está en el equipo.
+    fs::create_dir_all(d.path().join("correo")).unwrap();
+    let (d, _, mut h) = with_folder_at(d, &[("a.txt", "la renta"), ("b.txt", "otra cosa")]);
+    let dir = fs::canonicalize(d.path()).unwrap().join("indice");
+    let ask = |op: &str, args| iurefiles_mcp::bridge::ask_as(&dir, Some("iuredesk"), op, &args);
+    let mail = || serde_json::json!({"fichas": [{"tipo": "cliente", "nombre": "Acme"}]});
+    assert_eq!(ask("archivos", mail()).unwrap().unwrap()["apagado"], true);
+    click_row(&mut h, "a.txt");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::T);
+    until(&mut h, "Etiquetar o ligar «a.txt»", true);
+    h.run_steps(5);
+    type_in(&mut h, "Acme");
+    until(&mut h, "Crear cliente «Acme»", true);
+    h.get_by_label_contains("Crear cliente «Acme»").click();
+    until(&mut h, "Acme (1)", true);
+    h.get_by_label("Listo").click();
+    h.run_steps(3);
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Comma);
+    until(&mut h, "ASISTENTES DE IA", true);
+    let on = "Mostrar en IureDesk, junto a cada correo, los archivos que ya ligué";
+    until(&mut h, on, true);
+    h.get_by_label(on).focus();
+    h.step();
+    h.key_press(Key::Space);
+    h.run_steps(3);
+    let v = ask("archivos", mail()).unwrap().unwrap();
+    let g = &v["grupos"][0];
+    assert_eq!((&g["nombre"], &g["total"], &g["archivos"][0]["nombre"]), (&"Acme".into(), &1.into(), &"a.txt".into()));
+    assert!(!matches!(iurefiles_mcp::bridge::ask(&dir, "archivos", &mail()), Some(Ok(_))), "no es de asistentes");
+    // Pide verlos: se cierran los ajustes y solo queda lo de Acme.
+    ask("mostrar", serde_json::json!({"id": g["id"]})).unwrap().unwrap();
+    until(&mut h, "ASISTENTES DE IA", false);
+    until(&mut h, "a.txt", true);
+    until(&mut h, "b.txt", false);
+    // Y pedir el permiso abre los ajustes.
+    ask("permiso", serde_json::json!({})).unwrap().unwrap();
+    until(&mut h, on, true);
 }

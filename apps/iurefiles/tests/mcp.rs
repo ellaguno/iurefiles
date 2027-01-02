@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+use iurefiles_mcp::Desk;
 use iurefiles_mcp::bridge::Bridge;
 use iurefiles_model::{FileRecord, Kind, Status};
 use iurefiles_store::{Store, StoreKey};
@@ -125,7 +126,7 @@ fn con_la_ventana_cerrada_y_abierta() {
     let store = Arc::new(Store::open(&dir, Some(&key)).unwrap());
     let allowed = Arc::new(Mutex::new(vec![open.clone()]));
     let now = Arc::clone(&allowed);
-    let b = Bridge::start(&store, &dir, Arc::new(move || now.lock().unwrap().clone())).unwrap();
+    let b = Bridge::start(&store, &dir, Arc::new(move || now.lock().unwrap().clone()), Desk::off()).unwrap();
     check(&mut c);
     allowed.lock().unwrap().clear();
     is_off(&mut c);

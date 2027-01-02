@@ -88,6 +88,9 @@ Open one, see its message or save it to a folder; if you already have that file,
 It is **off by default** and turned on mailbox by mailbox. Only messages IureDesk has already downloaded count, their
 text is kept encrypted in a separate index that AI assistants cannot see, and turning a mailbox off deletes it.
 
+In the next version, IureDesk will also be able to show next to each email the files you linked to that person, with a
+permission of its own.
+
 ## Search
 
 `contract "in writing" type:pdf client:acme after:2026-01 -draft`

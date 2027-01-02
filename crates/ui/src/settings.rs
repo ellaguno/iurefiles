@@ -66,9 +66,12 @@ impl SettingsPage {
                 m.core.engine.send(Command::SpareBattery(spare));
             }
             m.accounts(ui);
-            if m.mail.now.installed || m.mail.now.on().next().is_some() {
+            if m.mail.now.installed || m.mail.now.on().next().is_some() || config.desk || m.to_desk {
                 ui.add_space(16.0);
-                section_label(ui, pick("Mail attachments", "Anexos del correo"));
+                section_label(ui, "IureDesk");
+                m.desk_permission(ui, &config);
+                ui.add_space(8.0);
+                ui.label(pick("See here the attachments of:", "Ver aquí los anexos de:"));
                 m.mailboxes(ui);
             }
             self.look(ui, m);

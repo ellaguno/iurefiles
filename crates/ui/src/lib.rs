@@ -9,6 +9,7 @@ mod assistants;
 mod card;
 mod clip;
 mod commands;
+mod desk;
 pub mod desktop;
 mod details;
 mod doc;

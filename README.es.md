@@ -89,6 +89,9 @@ previa. Se abren, se ve su correo o se guardan en una carpeta; si ya tienes ese 
 Está **apagado por omisión** y se enciende buzón por buzón. Solo cuentan los mensajes que IureDesk ya descargó, su
 texto se guarda cifrado en un índice aparte que los asistentes de IA no ven, y apagar un buzón lo borra.
 
+En la próxima versión, IureDesk también podrá mostrar junto a cada correo los archivos que ligaste a esa persona, con
+un permiso aparte.
+
 ## Asistentes de IA (MCP)
 
 Un asistente puede buscar en tus archivos y leer su texto, si se lo permites en Ajustes › Asistentes de IA. Está

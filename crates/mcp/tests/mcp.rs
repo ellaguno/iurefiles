@@ -2,10 +2,11 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use iurefiles_mcp::{Failure, bridge, call, list, serve};
-use iurefiles_model::{FileRecord, Kind, Label, LabelKind, Status};
+use iurefiles_mcp::{Desk, Failure, Show, bridge, call, list, serve};
+use iurefiles_model::{FileRecord, Kind, Label, LabelKind, Remote, Status};
 use iurefiles_store::Store;
 use iurefiles_store::org::Target;
 use serde_json::{Value, json};
@@ -168,7 +169,7 @@ fn por_la_ventana_abierta() {
     assert!(ask("renta").is_none());
     let allowed = Arc::new(Mutex::new(vec![OPEN.to_string()]));
     let now = Arc::clone(&allowed);
-    let b = bridge::Bridge::start(&s, &dir, Arc::new(move || now.lock().unwrap().clone())).unwrap();
+    let b = bridge::Bridge::start(&s, &dir, Arc::new(move || now.lock().unwrap().clone()), Desk::off()).unwrap();
     assert_eq!(ask("renta").unwrap().unwrap()["total"], 60);
     assert!(matches!(bridge::ask(&dir, "nada", &json!({})), Some(Err(Failure::Params(_)))));
     // Apagarla vale para la siguiente llamada.
@@ -192,7 +193,7 @@ fn por_la_ventana_abierta() {
     assert!(ask("renta").is_none());
     assert!(!file.exists());
     // Y se puede volver a encender.
-    let _b = bridge::Bridge::start(&s, &dir, Arc::new(|| vec![OPEN.into()])).unwrap();
+    let _b = bridge::Bridge::start(&s, &dir, Arc::new(|| vec![OPEN.into()]), Desk::off()).unwrap();
     assert!(ask("renta").unwrap().is_ok());
 }
 
@@ -222,4 +223,85 @@ fn protocolo() {
     assert_eq!(v[3]["result"]["isError"], true);
     assert_eq!((&v[4]["error"]["code"], &v[5]["error"]["code"]), (&json!(-32601), &json!(-32600)));
     assert_eq!(v[6]["error"]["code"], -32700);
+}
+
+/// Lo que se ve en IureDesk junto a un correo.
+#[test]
+fn para_iuredesk() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Arc::new(store(d.path()));
+    let dir = d.path().join("indice");
+    let acme = s.org().now().labels.keys().copied().next().unwrap();
+    let case = s
+        .org()
+        .change(|o| {
+            let put = |o: &mut iurefiles_store::org::State, kind, name: &str, key: &str, id: &str| {
+                let keys = vec![key.to_string()];
+                let remote = Remote { instance: "uno.example".into(), kind, id: id.into(), ..Remote::default() };
+                let remote = (!id.is_empty()).then_some(remote);
+                o.put_label(Label { kind, name: name.into(), keys, client: Some(acme), remote, ..Label::default() })
+            };
+            let ana = put(o, LabelKind::Contacto, "Ana", "ana@acme.example", "");
+            let case = put(o, LabelKind::Proyecto, "Arrendamiento", "EXP-1", "77");
+            for at in 2..=30 {
+                let path = format!("{OPEN}/Acme/contrato {at}.pdf");
+                let t = Target { at, path, size: 10, mtime: 1_700_000_000_000 + at as i64, node: None };
+                o.link(&t, if at > 25 { case } else { ana }, true);
+            }
+            case
+        })
+        .unwrap();
+    let on = Arc::new(AtomicBool::new(false));
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let (on2, shown2) = (Arc::clone(&on), Arc::clone(&shown));
+    let desk = Desk {
+        on: Arc::new(move || on2.load(Ordering::Relaxed)),
+        show: Arc::new(move |s| shown2.lock().unwrap().push(s)),
+    };
+    let _b = bridge::Bridge::start(&s, &dir, Arc::new(Vec::new), desk).unwrap();
+    let ask = |op: &str, args: Value| bridge::ask_as(&dir, Some("iuredesk"), op, &args).unwrap();
+    let ana_mail = json!({"correos": ["ANA@acme.example"]});
+
+    // Apagado no cuenta nada, pero sí puede pedir el permiso.
+    assert_eq!(ask("archivos", ana_mail.clone()).unwrap(), json!({"apagado": true}));
+    assert_eq!(ask("mostrar", json!({"id": acme})).unwrap(), json!({"apagado": true}));
+    ask("permiso", json!({})).unwrap();
+    assert_eq!(*shown.lock().unwrap(), [Show::Permission]);
+
+    on.store(true, Ordering::Relaxed);
+    let groups = |args: Value| {
+        let v = ask("archivos", args).unwrap();
+        let g = v["grupos"].as_array().unwrap().clone();
+        g.iter().map(|g| (g["nombre"].as_str().unwrap().to_string(), g["total"].as_u64().unwrap())).collect::<Vec<_>>()
+    };
+    // Por el correo de Ana se llega a todo lo de su cliente.
+    assert_eq!(groups(ana_mail.clone()), [("Acme".to_string(), 31)]);
+    let v = ask("archivos", ana_mail).unwrap();
+    let first = &v["grupos"][0]["archivos"][0];
+    assert_eq!((first["nombre"].as_str(), first["carpeta"].as_str()), (Some("contrato 30.pdf"), Some("Acme")));
+    assert_eq!(v["grupos"][0]["archivos"].as_array().unwrap().len(), 12);
+    // El expediente va primero, y sus archivos no se repiten en lo del cliente.
+    let card =
+        |id: &str, host: &str| json!({"fichas": [{"tipo": "proyecto", "instancia": host, "id": id, "nombre": "x"}]});
+    assert_eq!(groups(card("77", "UNO.example")), [("Arrendamiento".to_string(), 5), ("Acme".to_string(), 31)]);
+    let v = ask("archivos", card("77", "uno.example")).unwrap();
+    assert_eq!(v["grupos"][1]["archivos"][0]["nombre"], "contrato 25.pdf");
+    // El mismo número en otra instancia es de otro.
+    assert!(groups(card("77", "dos.example")).is_empty());
+    // Sin catálogo, por el nombre completo de la ficha; un pedazo no basta.
+    let named = |n: &str| json!({"fichas": [{"tipo": "cliente", "instancia": "dos.example", "id": "5", "nombre": n}]});
+    assert_eq!(groups(named("ACME")).len(), 1);
+    assert!(groups(named("Acm")).is_empty());
+    for nobody in
+        [json!({}), json!({"correos": ["acme.example", "", "otra@acme.example", 5]}), json!({"correos": "ana"})]
+    {
+        assert!(groups(nobody).is_empty());
+    }
+    ask("mostrar", json!({"id": case})).unwrap();
+    assert_eq!(shown.lock().unwrap().last(), Some(&Show::Label(case)));
+    assert!(matches!(ask("mostrar", json!({"id": 9999})), Err(Failure::Tool(_))));
+    assert!(matches!(ask("leer_archivo", json!({"id": 1})), Err(Failure::Params(_))));
+    // Un asistente no llega a nada de esto, y otra aplicación tampoco.
+    assert!(matches!(bridge::ask(&dir, "archivos", &json!({})), Some(Err(Failure::Params(_)))));
+    assert!(matches!(bridge::ask_as(&dir, Some("otra"), "archivos", &json!({})), Some(Err(Failure::Params(_)))));
 }

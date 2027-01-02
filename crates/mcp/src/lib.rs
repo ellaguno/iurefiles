@@ -10,8 +10,10 @@
 //! `iurefficient-connect`, que traería un cliente HTTP al proceso que contesta a un asistente.
 
 pub mod bridge;
+mod desk;
 mod serve;
 mod tools;
 
+pub use desk::{Desk, Show};
 pub use serve::{Backend, serve};
 pub use tools::{Failure, call, list};

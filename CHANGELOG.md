@@ -9,6 +9,9 @@ Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su
   particular siempre manda.
 - Las reglas se ven y se quitan en **Organizar › Reglas por carpeta**, con o sin los vínculos que pusieron. Si la
   carpeta cambia de nombre o de lugar, la regla la sigue.
+- **Tus archivos, junto al correo.** IureDesk puede mostrar al lado de cada correo los archivos que ligaste a esa
+  persona, su cliente o su proyecto, para abrirlos o adjuntarlos a la respuesta. Se enciende en **Ajustes › IureDesk**,
+  está apagado por omisión y nada sale de tu equipo. Pide la próxima versión de IureDesk.
 
 ## 0.7.0
 

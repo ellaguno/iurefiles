@@ -63,8 +63,8 @@ pub enum Command {
     Gone(Vec<PathBuf>),
     /// Repasar todo ahora.
     Rescan,
-    /// Guardar los permisos de los asistentes, que ya cambiaron ([`Engine::allow`]).
-    SaveAssistants,
+    /// Guardar los permisos, que ya cambiaron ([`Engine::allow`], [`Engine::allow_desk`]).
+    SavePermissions,
 }
 
 enum Msg {
@@ -205,7 +205,18 @@ impl Engine {
             c.assistants = a;
             c.tidy();
         }
-        self.send(Command::SaveAssistants);
+        self.send(Command::SavePermissions);
+    }
+
+    /// Deja, o no, que IureDesk muestre los archivos ligados. También vale desde este momento.
+    pub fn allow_desk(&self, on: bool) {
+        self.shared.config.lock().unwrap_or_else(PoisonError::into_inner).desk = on;
+        self.send(Command::SavePermissions);
+    }
+
+    pub fn desk_allowed(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        let shared = Arc::downgrade(&self.shared);
+        Arc::new(move || shared.upgrade().is_some_and(|s| s.config.lock().unwrap_or_else(PoisonError::into_inner).desk))
     }
 
     /// Lo que puede ver un asistente ahora mismo, para quien le contesta.
@@ -380,7 +391,7 @@ impl Indexer {
                 self.changed(r);
             }
             Msg::Do(Command::Rescan) => self.rescan(),
-            Msg::Do(Command::SaveAssistants) => self.set_config(|_| {}),
+            Msg::Do(Command::SavePermissions) => self.set_config(|_| {}),
             Msg::Do(Command::Pause(v)) => self.set_config(|c| c.paused = v),
             Msg::Do(Command::SpareBattery(v)) => self.set_config(|c| c.spare_battery = v),
         }

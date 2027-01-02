@@ -27,6 +27,7 @@ use iurefiles_engine::{
     Status, Wake, Want,
 };
 use iurefiles_mcp::bridge::{self, Bridge};
+use iurefiles_mcp::{Desk, Show};
 use iurefiles_media::Launch;
 use iurefiles_model::{FileRecord, Kind};
 use iurefiles_ops::{Guard, Ops, Trash};
@@ -82,6 +83,11 @@ pub struct Core {
     /// Contesta a los asistentes mientras tengan permiso.
     pub meetings: Meetings,
     bridge: Option<Bridge>,
+    /// IureDesk está en este equipo: aunque no tenga permiso, se le contesta que no lo tiene.
+    desk_here: bool,
+    /// Lo que IureDesk pide mostrar aquí.
+    pub(crate) shows: Receiver<Show>,
+    show: Arc<dyn Fn(Show) + Send + Sync>,
     pub bridge_error: Option<String>,
     own: PathBuf,
 }
@@ -109,6 +115,13 @@ impl Core {
         let store = Arc::new(store);
         let worker = read.worker.clone();
         let op = Options { read: read.clone(), own: own.to_path_buf(), watch: true };
+        let desk_here = sisters.desk.as_ref().is_some_and(|d| d.data.exists());
+        let (tx, shows) = channel();
+        let (tx, wake2) = (std::sync::Mutex::new(tx), Arc::clone(&wake));
+        let show = Arc::new(move |s| {
+            let _ = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(s);
+            wake2();
+        });
         let mut me = Self {
             org: Organizer::start(Arc::clone(&store), Arc::clone(&wake))?,
             suggester: Suggester::start(Arc::clone(&store), Arc::clone(&wake))?,
@@ -117,6 +130,9 @@ impl Core {
             mail: Mail::start(sisters.desk, Arc::clone(&store), read.clone(), Arc::clone(&wake))?,
             shelf: None,
             bridge: None,
+            desk_here,
+            shows,
+            show,
             bridge_error: None,
             own: own.to_path_buf(),
             engine: Engine::start(Arc::clone(&store), op, Arc::clone(&wake))?,
@@ -138,13 +154,15 @@ impl Core {
         self.shelf.as_ref().filter(|_| post::is_mail(rec)).map_or(&self.finder, |s| &s.finder)
     }
 
-    /// Abre o cierra el paso a los asistentes, según el permiso.
+    /// Abre o cierra el paso a los asistentes y a IureDesk. Cada pregunta mira además su permiso.
     pub fn sync_bridge(&mut self) {
-        let on = self.engine.config().assistants.on;
+        let config = self.engine.config();
+        let on = config.assistants.on || config.desk || self.desk_here;
         if !on {
             self.bridge = None;
         } else if self.bridge.is_none() {
-            let r = Bridge::start(&self.store, &self.own, self.engine.allowed());
+            let desk = Desk { on: self.engine.desk_allowed(), show: Arc::clone(&self.show) };
+            let r = Bridge::start(&self.store, &self.own, self.engine.allowed(), desk);
             self.bridge_error = r.as_ref().err().map(ToString::to_string);
             self.bridge = r.ok();
         }
@@ -590,6 +608,8 @@ pub(crate) struct Main {
     settings: SettingsPage,
     /// Los ajustes se abren en las cuentas.
     pub to_accounts: bool,
+    /// O en el permiso de IureDesk.
+    pub to_desk: bool,
     pub wipe: bool,
     pub focus_search: bool,
     /// Comando para el próximo cuadro.
@@ -682,6 +702,7 @@ impl Main {
             picking: None,
             confirm: None,
             to_accounts: false,
+            to_desk: false,
             wipe: false,
             focus_search: true,
             pending: None,
@@ -699,6 +720,7 @@ impl Main {
         self.receive_repeated();
         self.receive_meetings();
         self.receive_mail(&ctx, &status);
+        self.receive_desk(&ctx, &status);
         self.shelf.refresh(self.core.store.org());
         self.refresh_hints(&ctx, &status);
         let modal = self.confirm.is_some() || self.dialog.is_some() || self.palette.is_open();
@@ -1243,6 +1265,10 @@ impl Main {
     }
 
     /// Sale de los ajustes.
+    pub(crate) fn in_settings(&self) -> bool {
+        self.page == Page::Settings
+    }
+
     pub fn show_results(&mut self) {
         self.page = Page::Search;
     }

@@ -302,6 +302,15 @@ impl State {
         self.ids(&self.family(label).collect())
     }
 
+    /// Los mismos, del más nuevo al más viejo.
+    pub fn newest_of(&self, label: u64) -> Vec<u64> {
+        let family: BTreeSet<u64> = self.family(label).collect();
+        let with = self.files.values().filter(|f| !f.labels.is_disjoint(&family));
+        let mut all: Vec<(i64, u64)> = with.filter_map(|f| Some((f.mtime, f.here()?))).collect();
+        all.sort_unstable_by(|a, b| b.cmp(a));
+        all.into_iter().map(|(_, id)| id).collect()
+    }
+
     /// Los que tienen algo de este tipo, o de cualquiera.
     pub(crate) fn ids_with(&self, kind: Option<LabelKind>) -> Vec<u64> {
         let of = |l: &&Label| kind.is_none_or(|k| l.kind == k);
