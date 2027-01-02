@@ -62,10 +62,10 @@ impl Main {
         self.repeated = Some(Copies { work: Some(work), groups: Vec::new(), error: None, changed: true });
     }
 
-    /// Deja los repetidos, las reuniones o los anexos, si era lo que se veía.
+    /// Deja los repetidos, las sugerencias, las reuniones o los anexos, si era lo que se veía.
     pub(crate) fn leave_lists(&mut self) -> bool {
-        let was = self.repeated.is_some() || self.meet.on || self.mail.on;
-        (self.repeated, self.meet.on, self.mail.on) = (None, false, false);
+        let was = self.repeated.is_some() || self.meet.on || self.mail.on || self.hints.on;
+        (self.repeated, self.meet.on, self.mail.on, self.hints.on) = (None, false, false, false);
         was
     }
 
@@ -126,7 +126,7 @@ impl Main {
         let org = &self.shelf.now;
         let copies = |g: &Group| {
             // Se queda el que tiene etiquetas o vínculos; si no, el más antiguo.
-            let keep = g.iter().position(|r| org.at_path(&r.path).is_some()).unwrap_or(0);
+            let keep = g.iter().position(|r| !org.labels_of(&r.path).is_empty()).unwrap_or(0);
             let rest = g.iter().enumerate().filter(move |(i, _)| *i != keep);
             rest.map(|(_, r)| r.path.clone()).collect::<Vec<_>>()
         };

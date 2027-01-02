@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+iurefiles-catalog = { workspace = true }
 iurefiles-engine = { workspace = true }
 iurefiles-extract = { workspace = true }
 iurefiles-mcp = { workspace = true }

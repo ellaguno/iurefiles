@@ -214,7 +214,10 @@ pub fn settle(store: &Store, known: &Known, root: &Path, scan: &Scan, mark: u64)
         store.org().change(|o| {
             for new in moved {
                 // Las etiquetas pudieron cambiar mientras tanto.
-                o.edit(new.id, |f| *f = Linked { labels: std::mem::take(&mut f.labels), ..new });
+                o.edit(new.id, |f| {
+                    let (labels, refused) = (std::mem::take(&mut f.labels), std::mem::take(&mut f.refused));
+                    *f = Linked { labels, refused, ..new };
+                });
             }
         })?;
     }

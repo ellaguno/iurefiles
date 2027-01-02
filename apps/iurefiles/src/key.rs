@@ -1,7 +1,11 @@
-//! La llave del índice, en el llavero del sistema.
+//! Lo que se guarda en el llavero del sistema: la llave del índice, y la sesión de Iurefficient que comparten
+//! las apps de la suite.
 
+use std::sync::{Arc, Mutex, PoisonError};
+
+use iurefficient_connect::Account;
 use iurefiles_store::StoreKey;
-use iurefiles_ui::Blocked;
+use iurefiles_ui::{Blocked, SESSIONS, Suite, entry_user};
 use keyring::{Entry, Error};
 
 const SERVICE: &str = "IureFiles";
@@ -43,4 +47,39 @@ pub fn delete() -> Result<(), String> {
         Err(Blocked::NoKeyring(e) | Blocked::Other(e)) => Err(e),
         _ => Ok(()),
     }
+}
+
+struct Shared;
+
+impl Suite for Shared {
+    fn read(&self, acc: &Account) -> Result<Option<String>, String> {
+        match Entry::new(SESSIONS, &entry_user(acc)).and_then(|e| e.get_password()) {
+            Ok(s) => Ok(Some(s)),
+            Err(Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn write(&self, acc: &Account, session: &str) -> Result<(), String> {
+        Entry::new(SESSIONS, &entry_user(acc)).and_then(|e| e.set_password(session)).map_err(|e| e.to_string())
+    }
+}
+
+/// En las pruebas, sin tocar el llavero.
+#[derive(Default)]
+struct InMemory(Mutex<Option<String>>);
+
+impl Suite for InMemory {
+    fn read(&self, _: &Account) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    }
+
+    fn write(&self, _: &Account, session: &str) -> Result<(), String> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(session.into());
+        Ok(())
+    }
+}
+
+pub fn sessions(testing: bool) -> Arc<dyn Suite> {
+    if testing { Arc::new(InMemory::default()) } else { Arc::new(Shared) }
 }

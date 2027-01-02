@@ -66,6 +66,13 @@ Se guardan cifrados junto al índice, nunca dentro de tus archivos, y **siguen a
 o de lugar, aunque sea fuera de IureFiles. Si no es seguro cuál archivo es, pregunta en vez de adivinar. Se exportan
 a JSON (respaldo completo, que se puede importar) o a CSV; el archivo exportado no va cifrado.
 
+Las **sugerencias** proponen de quién es cada archivo y dicen por qué: su RFC está en el texto, está en una carpeta con
+su nombre, los demás de su carpeta ya lo son. Pon en cada cliente, proyecto o contacto los datos con que se reconoce y
+acéptalas de una en una o en bloque. Nada se liga solo y todo se calcula en tu equipo.
+
+Si usas **Iurefficient**, trae de ahí tus clientes, contactos y proyectos: se enciende en los ajustes y usa la sesión de
+tus otras apps de la suite. Es lo único que se conecta a internet, y de tus archivos no envía nada.
+
 ## Reuniones
 
 Con IureTranscribe instalado, tus reuniones salen en la barra lateral: la grabación con su minuta, su resumen y su

@@ -2,6 +2,7 @@
 //!
 //! Todo es un comando ([`commands::Cmd`]): el menú, los atajos y la paleta (Ctrl+K) ejecutan lo mismo.
 
+mod account;
 mod app;
 mod apps;
 mod assistants;
@@ -15,6 +16,7 @@ mod early;
 mod filters;
 mod grid;
 mod header;
+mod hints;
 mod kinds;
 mod mail;
 mod map;
@@ -35,6 +37,7 @@ mod tiles;
 mod work;
 
 pub use app::{Blocked, Core, FilesApp, Host, Sisters};
+pub use iurefiles_catalog::{SERVICE as SESSIONS, Suite, entry_user};
 pub use iurefiles_engine::mail::{Home as Desk, destroy as forget_mail};
 pub use iurefiles_engine::meetings::Homes;
 pub use iurefiles_ops::Trash;

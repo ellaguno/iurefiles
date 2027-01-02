@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use egui::{Color32, Context, Key, Painter, Rect, Response, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, Context, Key, Painter, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui, pos2, vec2};
 use iurefficient_ui::{Icon, Severity, icons, pick, primary_button, sidebar_item, theme};
 use iurefiles_engine::organize::{Order, Outcome};
 use iurefiles_model::{Label, LabelKind, Linked, Saved};
@@ -75,6 +75,10 @@ pub struct Shelf {
     pub now: Arc<State>,
     /// Por tipo y por nombre.
     pub sorted: Vec<(LabelKind, Vec<Label>)>,
+    /// Sus nombres, listos para comparar: con un catálogo grande, rehacerlos en cada cuadro se nota.
+    plain: HashMap<u64, Vec<String>>,
+    /// Secciones que también enseñan lo que no tiene archivos.
+    whole: HashSet<LabelKind>,
 }
 
 impl Shelf {
@@ -84,12 +88,24 @@ impl Shelf {
             self.now = org.now();
             let of = |k| (k, self.now.of_kind(k).into_iter().cloned().collect());
             self.sorted = LabelKind::ALL.map(of).into();
+            let names = |l: &Label| std::iter::once(&l.name).chain(&l.aliases).map(|n| fold(n)).collect();
+            self.plain = self.now.labels.values().map(|l| (l.id, names(l))).collect();
             self.rev = Some(rev);
         }
     }
 
     fn all(&self) -> impl Iterator<Item = &Label> {
         self.sorted.iter().flat_map(|(_, v)| v)
+    }
+
+    /// Su nombre y como también se le conoce, sin acentos ni mayúsculas.
+    fn plain(&self, id: u64) -> &[String] {
+        self.plain.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Lo del catálogo que todavía no tiene archivos no estorba en la barra.
+    fn is_used(&self, l: &Label) -> bool {
+        l.remote.as_ref().is_none_or(|r| r.own) || self.now.counts.get(&l.id).is_some_and(|n| *n > 0)
     }
 }
 
@@ -150,6 +166,9 @@ pub(crate) struct Assign {
 pub(crate) struct Edit {
     label: Label,
     aliases: String,
+    keys: String,
+    /// Para encontrar a su cliente entre muchos.
+    find: String,
     fresh: bool,
 }
 
@@ -185,24 +204,59 @@ impl Main {
         for (kind, all) in std::mem::take(&mut self.shelf.sorted) {
             let id = kind.id();
             if !all.is_empty() && self.section(ui, id, section_name(kind)) {
-                for l in &all {
+                let whole = self.shelf.whole.contains(&kind);
+                let shown = |l: &&Label| whole || self.label == Some(l.id) || self.shelf.is_used(l);
+                let shown: Vec<Label> = all.iter().filter(shown).cloned().collect();
+                if whole {
+                    self.more_row(ui, kind, all.len(), true);
+                }
+                for l in shown.iter().take(MAX_ROWS) {
                     self.label_row(ui, l, 0.0, &mut toggle);
                     // Lo de un cliente se ve al elegirlo, o al elegir algo suyo.
                     let chosen = self.label.and_then(|c| self.shelf_label(c));
                     if kind == LabelKind::Cliente && chosen.is_some_and(|c| c.id == l.id || c.client == Some(l.id)) {
                         let now = Arc::clone(&self.shelf.now);
                         for k in [LabelKind::Proyecto, LabelKind::Contacto] {
-                            for x in now.of_kind(k).into_iter().filter(|x| x.client == Some(l.id)) {
+                            let own = |x: &&Label| x.client == Some(l.id) && self.shelf.is_used(x);
+                            let own: Vec<&Label> = now.of_kind(k).into_iter().filter(own).collect();
+                            for x in own {
                                 self.label_row(ui, x, 16.0, &mut toggle);
                             }
                         }
                     }
+                }
+                if !whole && all.len() > shown.len() {
+                    self.more_row(ui, kind, all.len(), false);
+                }
+                if shown.len() > MAX_ROWS {
+                    let c = crate::pane::colors(ui);
+                    let n = text::count((shown.len() - MAX_ROWS) as u64);
+                    let t = format!(
+                        "{} {n} {} {}:…",
+                        pick("And", "Y"),
+                        pick("more. Search for them with", "más. Búscalos con"),
+                        kind.id()
+                    );
+                    ui.label(RichText::new(t).small().color(c.text_muted));
                 }
             }
             self.shelf.sorted.push((kind, all));
         }
         if let Some(id) = toggle {
             self.toggle_label(id, status);
+        }
+    }
+
+    /// Para ver también lo del catálogo que no tiene archivos.
+    fn more_row(&mut self, ui: &mut Ui, kind: LabelKind, all: usize, whole: bool) {
+        let label = if whole {
+            pick("Only those with files", "Solo los que tienen archivos").to_string()
+        } else {
+            format!("{} {}", pick("See all", "Ver todos:"), text::count(all as u64))
+        };
+        let i = if whole { Icon::ChevronUp } else { Icon::ChevronDown };
+        if sidebar_item(ui, Some(i), &label, 0, false).clicked() && !self.shelf.whole.remove(&kind) {
+            self.shelf.whole.insert(kind);
         }
     }
 
@@ -237,7 +291,8 @@ impl Main {
         let client = l.client.and_then(|c| self.shelf_label(c)).map(|c| format!("{}: {}", kind_name(c.kind), c.name));
         let also = (!l.aliases.is_empty())
             .then(|| format!("{} {}", pick("Also known as", "También conocido como"), l.aliases.join(", ")));
-        let tip: Vec<String> = client.into_iter().chain(also).collect();
+        let from = l.remote.as_ref().map(|r| format!("{} {}", pick("From", "Viene de"), r.instance));
+        let tip: Vec<String> = client.into_iter().chain(also).chain(from).collect();
         if !tip.is_empty() {
             r.on_hover_text(tip.join("\n"));
         }
@@ -266,6 +321,28 @@ impl Main {
                 }
             });
             r.on_hover_text(self.describe(s));
+        }
+        let (sure, all) = self.hints.count;
+        let name = pick("Suggestions", "Sugerencias");
+        let spark = |p: &_, r, ink, a| icons::paint(p, r, Icon::Sparkle, ink, a);
+        let r = side_row(ui, spark, name, (sure > 0).then_some(sure as u64), self.hints.on);
+        let tip = pick(
+            "Which client or project your files seem to be from",
+            "De qué cliente o proyecto parecen ser tus archivos",
+        );
+        let more = format!(
+            "{tip}\n{} {}",
+            text::count(all as u64),
+            pick("in all, with the less sure", "en total, con las menos seguras")
+        );
+        if r.on_hover_text(if all > sure { &more } else { tip }).clicked() {
+            self.run(&ctx, Cmd::Hints);
+        }
+        let map = self.on_map();
+        let paint = |p: &_, r, ink, a| crate::kinds::paint_cmd(p, r, Cmd::ViewMap, ink, a);
+        let r = paint_icon(ui, &paint, pick("What takes up space", "Qué ocupa espacio"), map);
+        if r.on_hover_text(Cmd::ViewMap.tip(&ctx)).clicked() {
+            self.run(&ctx, if map { Cmd::ViewList } else { Cmd::ViewMap });
         }
         let copies = pick("Duplicate files", "Archivos repetidos");
         if row_with(ui, Icon::Sheet, copies, self.repeated.is_some()).clicked() {
@@ -338,6 +415,10 @@ impl Main {
         self.dialog = Some(edit(self.new_label(LabelKind::Etiqueta, "")));
     }
 
+    pub(crate) fn ask_new_client(&mut self) {
+        self.dialog = Some(edit(self.new_label(LabelKind::Cliente, "")));
+    }
+
     fn new_label(&self, kind: LabelKind, name: &str) -> Label {
         // Un color distinto cada vez, mientras alcancen.
         let color = (self.shelf.now.labels.len() % COLORS.len()) as u8;
@@ -358,6 +439,9 @@ impl Main {
         if let Some(e) = o.error {
             let msg = format!("{} {e}", pick("It could not be saved:", "No se pudo guardar:"));
             self.toasts.push(Severity::Error, msg, None, 9.0);
+            if let Order::Answer { pairs, .. } = &o.order {
+                self.answers_failed(pairs);
+            }
             return;
         }
         let msg = match &o.order {
@@ -411,13 +495,14 @@ impl Main {
             None => marks.get(&id).copied().unwrap_or(Mark::No),
         };
         let typed = fold(&a.typed);
-        let hit = |s: &String| typed.is_empty() || fold(s).contains(&typed);
-        let mut rows: Vec<&Label> = self.shelf.all().filter(|l| hit(&l.name) || l.aliases.iter().any(hit)).collect();
+        let hit = |l: &&Label| typed.is_empty() || self.shelf.plain(l.id).iter().any(|n| n.contains(&typed));
+        let mut rows: Vec<&Label> = self.shelf.all().filter(hit).collect();
         if typed.is_empty() {
             // Lo que ya tiene, a la vista.
-            rows.sort_by_key(|l| marks.get(&l.id).copied().unwrap_or(Mark::No) == Mark::No);
+            rows.sort_by_key(|l| (marks.get(&l.id).copied().unwrap_or(Mark::No) == Mark::No, !self.shelf.is_used(l)));
         }
-        let exact: Vec<LabelKind> = rows.iter().filter(|l| fold(&l.name) == typed).map(|l| l.kind).collect();
+        let exact: Vec<LabelKind> =
+            rows.iter().filter(|l| self.shelf.plain(l.id).first() == Some(&typed)).map(|l| l.kind).collect();
         let name = a.typed.split_whitespace().collect::<Vec<_>>().join(" ");
         let (mut toggle, mut create, mut done) = (None, None, false);
         let closed = modal(ctx, "ligar", 400.0, |ui| {
@@ -429,7 +514,7 @@ impl Main {
             ui.heading(format!("{} {what}", pick("Tag or link", "Etiquetar o ligar")));
             ui.add_space(8.0);
             let hint = pick("Type to find or create", "Escribe para encontrar o crear");
-            let r = ui.add(egui::TextEdit::singleline(&mut a.typed).hint_text(hint).desired_width(f32::INFINITY));
+            let r = ui.add(TextEdit::singleline(&mut a.typed).hint_text(hint).desired_width(f32::INFINITY));
             r.ctx.accesskit_node_builder(r.id, |n| n.set_label(hint));
             if std::mem::take(&mut a.fresh) {
                 r.request_focus();
@@ -499,7 +584,7 @@ impl Main {
         (!done && !closed).then_some(Dialog::Assign(a))
     }
 
-    pub(crate) fn edit_ui(&mut self, ctx: &Context, mut e: Edit) -> Option<Dialog> {
+    pub(crate) fn edit_ui(&mut self, ctx: &Context, mut e: Box<Edit>) -> Option<Dialog> {
         let (mut save, mut cancel) = (false, false);
         let clients: Vec<(u64, String)> = {
             let all = self.shelf.sorted.iter().filter(|(k, _)| *k == LabelKind::Cliente).flat_map(|(_, v)| v);
@@ -507,7 +592,8 @@ impl Main {
         };
         let taken = |l: &Label| {
             let name = fold(&l.name);
-            self.shelf.all().any(|o| o.id != l.id && o.kind == l.kind && fold(&o.name) == name)
+            let same = |o: &Label| self.shelf.plain(o.id).first() == Some(&name);
+            self.shelf.all().any(|o| o.id != l.id && o.kind == l.kind && same(o))
         };
         let closed = modal(ctx, "etiqueta", 420.0, |ui| {
             let c = theme::colors(ui);
@@ -525,7 +611,7 @@ impl Main {
                 ui.end_row();
                 let name = pick("Name", "Nombre");
                 ui.label(muted(name));
-                let r = ui.add(egui::TextEdit::singleline(&mut e.label.name).desired_width(280.0));
+                let r = ui.add(TextEdit::singleline(&mut e.label.name).desired_width(280.0));
                 r.ctx.accesskit_node_builder(r.id, |n| n.set_label(name));
                 if std::mem::take(&mut e.fresh) {
                     r.request_focus();
@@ -536,10 +622,24 @@ impl Main {
                     let none = pick("None", "Ninguno");
                     let of = |id: Option<u64>| clients.iter().find(|(c, _)| Some(*c) == id).map_or(none, |(_, n)| n);
                     let now = of(e.label.client).to_string();
-                    egui::ComboBox::from_id_salt("cliente").width(280.0).selected_text(now).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut e.label.client, None, none);
-                        for (id, n) in &clients {
-                            ui.selectable_value(&mut e.label.client, Some(*id), n);
+                    let combo = egui::ComboBox::from_id_salt("cliente").width(280.0).selected_text(now);
+                    let combo = combo.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                    combo.show_ui(ui, |ui| {
+                        let many = clients.len() > 12;
+                        if many {
+                            let hint = pick("Type to find", "Escribe para encontrar");
+                            let r = ui.add(TextEdit::singleline(&mut e.find).hint_text(hint).desired_width(250.0));
+                            r.ctx.accesskit_node_builder(r.id, |n| n.set_label(hint));
+                        }
+                        let typed = if many { fold(&e.find) } else { String::new() };
+                        if typed.is_empty() {
+                            ui.selectable_value(&mut e.label.client, None, none);
+                        }
+                        let hit = |id: u64| typed.is_empty() || self.shelf.plain(id).iter().any(|n| n.contains(&typed));
+                        for (id, n) in clients.iter().filter(|(id, _)| hit(*id)).take(MAX_ROWS) {
+                            if ui.selectable_value(&mut e.label.client, Some(*id), n).clicked() {
+                                ui.close();
+                            }
                         }
                     });
                     ui.end_row();
@@ -547,9 +647,22 @@ impl Main {
                 let also = pick("Also known as", "También como");
                 ui.label(muted(also));
                 let hint = pick("Separated by commas", "Separados por comas");
-                let r = ui.add(egui::TextEdit::singleline(&mut e.aliases).hint_text(hint).desired_width(280.0));
+                let r = ui.add(TextEdit::singleline(&mut e.aliases).hint_text(hint).desired_width(280.0));
                 r.ctx.accesskit_node_builder(r.id, |n| n.set_label(also));
                 ui.end_row();
+                // Una etiqueta no es de nadie: no hay con qué reconocerla.
+                if e.label.kind != LabelKind::Etiqueta {
+                    let keys = pick("Recognize by", "Se reconoce por");
+                    ui.label(muted(keys));
+                    let hint = pick("Tax ID, email, case number…", "RFC, correo, número de expediente…");
+                    let r = ui.add(TextEdit::singleline(&mut e.keys).hint_text(hint).desired_width(280.0));
+                    r.ctx.accesskit_node_builder(r.id, |n| n.set_label(keys));
+                    r.on_hover_text(pick(
+                        "Separated by commas. Files that have any of these are suggested as theirs.",
+                        "Separados por comas. Los archivos que tengan alguno de estos datos se sugieren como suyos.",
+                    ));
+                    ui.end_row();
+                }
                 ui.label(muted(pick("Color", "Color")));
                 swatches(ui, &mut e.label.color);
                 ui.end_row();
@@ -568,7 +681,8 @@ impl Main {
             save |= fits && ui.input(|i| i.key_pressed(Key::Enter));
         });
         if save {
-            e.label.aliases = e.aliases.split(',').map(str::trim).filter(|a| !a.is_empty()).map(Into::into).collect();
+            let list = |t: &str| t.split(',').map(str::trim).filter(|a| !a.is_empty()).map(Into::into).collect();
+            (e.label.aliases, e.label.keys) = (list(&e.aliases), list(&e.keys));
             self.core.org.send(Order::Label(e.label));
             return None;
         }
@@ -583,7 +697,7 @@ impl Main {
             ui.add_space(4.0);
             ui.label(RichText::new(what).small().color(theme::colors(ui).text_muted));
             ui.add_space(8.0);
-            let r = ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(f32::INFINITY));
+            let r = ui.add(TextEdit::singleline(&mut s.name).desired_width(f32::INFINITY));
             r.ctx.accesskit_node_builder(r.id, |n| n.set_label(pick("Name", "Nombre")));
             if std::mem::take(&mut fresh) {
                 r.request_focus();
@@ -677,7 +791,8 @@ impl Main {
 
 fn edit(label: Label) -> Dialog {
     let aliases = label.aliases.join(", ");
-    Dialog::Label(Edit { label, aliases, fresh: true })
+    let keys = label.keys.join(", ");
+    Dialog::Label(Box::new(Edit { label, aliases, keys, find: String::new(), fresh: true }))
 }
 
 fn short_parent(path: &str) -> String {

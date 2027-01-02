@@ -107,6 +107,9 @@ pub struct Preview {
     /// Un archivo igual al que se quiere ir, o de quién ver todo.
     pub go: Option<std::path::PathBuf>,
     pub only: Option<(String, String)>,
+    /// De quién parece ser, y lo que se contestó.
+    pub hints: Vec<(iurefiles_model::Label, iurefiles_engine::suggest::Hint)>,
+    pub answer: Option<(u64, bool)>,
 }
 
 impl Preview {
@@ -208,6 +211,7 @@ impl Preview {
                 label: self.label,
                 meeting: self.meeting.take(),
                 note: self.note.take(),
+                hints: std::mem::take(&mut self.hints),
                 ..Self::default()
             };
         }
@@ -388,6 +392,7 @@ impl Preview {
         }
         if is_indexed(&row.rec) && !row.dir && self.note.is_none() {
             cmd = self.labels_ui(ui, row, org);
+            self.answer = crate::hints::ask_ui(ui, &self.hints);
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button(Cmd::Open.label()).clicked() {

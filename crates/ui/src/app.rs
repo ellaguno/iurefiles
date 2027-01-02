@@ -16,10 +16,12 @@ use iurefficient_ui::{
     Banner, Density, EmptyState, Icon, Lang, SearchField, Severity, ThemeMode, Toasts, icons, lang, pick,
     primary_button, system, theme,
 };
+use iurefiles_catalog::{Catalog, Suite};
 use iurefiles_engine::mail::{self as post, Mail, Shelf as MailShelf};
 use iurefiles_engine::meetings::{Homes, Meeting, Meetings};
 use iurefiles_engine::organize::Order;
 use iurefiles_engine::passes::ReadOptions;
+use iurefiles_engine::suggest::Suggester;
 use iurefiles_engine::{
     Answer, Ask, Command, Engine, Finder, Listing, Look, Options, Organizer, Pause, Phase, Previews, Row, SourceError,
     Status, Wake, Want,
@@ -35,6 +37,7 @@ use crate::apps::Apps;
 use crate::clip::Clip;
 use crate::commands::{self, Cmd};
 use crate::early::Early;
+use crate::hints::{Hints, Told};
 use crate::mail::{self, MailUi};
 use crate::map::MapView;
 use crate::meet::{self, Meet};
@@ -73,6 +76,9 @@ pub struct Core {
     /// Lo único que cambia archivos.
     pub ops: Ops,
     pub org: Organizer,
+    pub suggester: Suggester,
+    /// Lo único que se conecta a internet, si el usuario lo enciende.
+    pub catalog: Option<Catalog>,
     /// Contesta a los asistentes mientras tengan permiso.
     pub meetings: Meetings,
     bridge: Option<Bridge>,
@@ -85,6 +91,7 @@ pub struct Core {
 pub struct Sisters {
     pub transcribe: Option<Homes>,
     pub desk: Option<post::Home>,
+    pub suite: Option<Arc<dyn Suite>>,
 }
 
 impl Core {
@@ -104,6 +111,8 @@ impl Core {
         let op = Options { read: read.clone(), own: own.to_path_buf(), watch: true };
         let mut me = Self {
             org: Organizer::start(Arc::clone(&store), Arc::clone(&wake))?,
+            suggester: Suggester::start(Arc::clone(&store), Arc::clone(&wake))?,
+            catalog: sisters.suite.map(|s| Catalog::start(&store, s, Arc::clone(&wake))).transpose()?,
             meetings: Meetings::start(sisters.transcribe, Arc::clone(&store), Arc::clone(&wake))?,
             mail: Mail::start(sisters.desk, Arc::clone(&store), read.clone(), Arc::clone(&wake))?,
             shelf: None,
@@ -492,6 +501,8 @@ struct Found {
     groups: Vec<usize>,
     /// La reunión de cada renglón, si son reuniones.
     talks: Vec<Meeting>,
+    /// Por qué se sugiere cada renglón, si son sugerencias.
+    told: Vec<Told>,
     /// Son anexos del correo.
     mail: bool,
 }
@@ -531,6 +542,7 @@ pub(crate) struct Main {
     pub shelf: Shelf,
     /// Con los archivos repetidos a la vista.
     pub repeated: Option<Copies>,
+    pub hints: Hints,
     pub meet: Meet,
     pub mail: MailUi,
     /// La carpeta actual. Sin nada que buscar, se enseña lo que tiene en el disco.
@@ -547,6 +559,8 @@ pub(crate) struct Main {
     list_id: Option<egui::Id>,
     /// Avisos con «Deshacer», y qué deshace cada uno.
     pub undo_toasts: HashMap<u64, u64>,
+    /// Lo mismo, de sugerencias contestadas.
+    pub hint_toasts: HashMap<u64, Vec<(PathBuf, u64)>>,
     pub known: Known,
     chrome: Option<WindowChrome>,
     sort: Sort,
@@ -572,6 +586,8 @@ pub(crate) struct Main {
     picking: Option<(Picking, Receiver<Option<PathBuf>>)>,
     pub confirm: Option<Confirm>,
     settings: SettingsPage,
+    /// Los ajustes se abren en las cuentas.
+    pub to_accounts: bool,
     pub wipe: bool,
     pub focus_search: bool,
     /// Comando para el próximo cuadro.
@@ -628,6 +644,7 @@ impl Main {
             label: None,
             shelf: Shelf::default(),
             repeated: None,
+            hints: Hints::default(),
             meet: Meet::default(),
             mail: MailUi::default(),
             under: None,
@@ -639,6 +656,7 @@ impl Main {
             dialog: None,
             list_id: None,
             undo_toasts: HashMap::new(),
+            hint_toasts: HashMap::new(),
             known: Known::new(),
             chrome,
             sort: Sort::Best,
@@ -660,6 +678,7 @@ impl Main {
             toasts: Toasts::default(),
             picking: None,
             confirm: None,
+            to_accounts: false,
             wipe: false,
             focus_search: true,
             pending: None,
@@ -678,6 +697,7 @@ impl Main {
         self.receive_meetings();
         self.receive_mail(&ctx, &status);
         self.shelf.refresh(self.core.store.org());
+        self.refresh_hints(&ctx, &status);
         let modal = self.confirm.is_some() || self.dialog.is_some() || self.palette.is_open();
         if !modal {
             self.shortcuts(&ctx);
@@ -715,8 +735,10 @@ impl Main {
                 let (side, detail, list) = (p.sidebar_color, p.preview_color, p.list_color);
                 let empty = status.sources.is_empty() && self.under.is_none();
                 pane::left(ui, "filtros", (210.0, 150.0..=360.0), side, |ui| self.sidebar(ui, &status));
-                if self.prefs.preview && !empty {
-                    pane::right(ui, "vista", (360.0, 240.0..=1100.0), detail, |ui| self.preview_ui(ui));
+                // Primero la lista: en una ventana angosta, la vista previa espera a que quepa.
+                let room = ui.available_width() - 300.0;
+                if self.prefs.preview && !empty && room >= 240.0 {
+                    pane::right(ui, "vista", (360.0, 240.0..=room.min(1100.0)), detail, |ui| self.preview_ui(ui));
                 }
                 pane::center(ui, PaneKind::Content, list, |ui| {
                     if empty {
@@ -726,6 +748,8 @@ impl Main {
                         let indexed = self.under.as_ref().is_some_and(|u| self.is_indexed(u, &status));
                         if self.repeated.is_some() {
                             self.repeated_bar(ui);
+                        } else if self.hints.on {
+                            self.hints_bar(ui);
                         } else if self.meet.on {
                             self.meetings_bar(ui, &status);
                         } else if self.mail.on {
@@ -747,8 +771,12 @@ impl Main {
         self.focus_list(&ctx, modal);
         self.confirm_ui(&ctx);
         self.dialog_ui(&ctx);
-        if let Some(op) = self.toasts.show(&ctx).and_then(|t| self.undo_toasts.remove(&t)) {
-            self.core.ops.undo(Some(op));
+        if let Some(t) = self.toasts.show(&ctx) {
+            if let Some(op) = self.undo_toasts.remove(&t) {
+                self.core.ops.undo(Some(op));
+            } else if let Some(pairs) = self.hint_toasts.remove(&t) {
+                self.unanswer(pairs);
+            }
         }
         if self.prefs != self.saved {
             self.prefs.apply(&ctx, Some(&self.saved));
@@ -807,6 +835,7 @@ impl Main {
                         took,
                         groups: Vec::new(),
                         talks: Vec::new(),
+                        told: Vec::new(),
                         mail: self.mail.on,
                     });
                 }
@@ -885,6 +914,7 @@ impl Main {
             took,
             groups: Vec::new(),
             talks: Vec::new(),
+            told: Vec::new(),
             mail: false,
         });
     }
@@ -902,6 +932,7 @@ impl Main {
             took,
             groups: Vec::new(),
             talks,
+            told: Vec::new(),
             mail: false,
         });
     }
@@ -1026,7 +1057,12 @@ impl Main {
 
     /// Los repetidos son siempre una lista, aunque la vista elegida sea el mapa.
     pub(crate) fn on_map(&self) -> bool {
-        self.prefs.view == View::Map && self.repeated.is_none() && !self.meet.on && !self.mail.on
+        self.prefs.view == View::Map && !self.on_list()
+    }
+
+    /// ¿Se ve una lista especial en lugar de los archivos?
+    pub(crate) fn on_list(&self) -> bool {
+        self.repeated.is_some() || self.meet.on || self.mail.on || self.hints.on
     }
 
     /// Pide la búsqueda si cambió lo que se quiere, o el índice.
@@ -1069,6 +1105,28 @@ impl Main {
                     took: Duration::ZERO,
                     groups,
                     talks: Vec::new(),
+                    told: Vec::new(),
+                    mail: false,
+                });
+            }
+            return;
+        }
+        if self.hints.on {
+            (self.asked, self.looked, self.reading) = (None, None, None);
+            if std::mem::take(&mut self.hints.changed) {
+                let (rows, groups, told) = self.list_hints();
+                let search = Search { text: String::new(), limit: 0, ..Search::default() };
+                let total = rows.len();
+                self.found(Found {
+                    search,
+                    look: None,
+                    total,
+                    wide: total,
+                    rows,
+                    took: Duration::ZERO,
+                    groups,
+                    talks: Vec::new(),
+                    told,
                     mail: false,
                 });
             }
@@ -1285,6 +1343,8 @@ impl Main {
             (Cmd::NewLabel, _) => self.ask_new_label(),
             (Cmd::SaveSearch, _) => self.ask_save_search(),
             (Cmd::Repeated, _) => self.find_repeated(ctx),
+            (Cmd::Hints, _) => self.show_hints(),
+            (Cmd::Accounts, _) => self.show_accounts(ctx),
             (Cmd::Meetings, _) => self.show_meetings(),
             (Cmd::Mail, _) => self.show_mail(),
             (Cmd::SeeMail | Cmd::SaveTo, _) => {}
@@ -1361,7 +1421,12 @@ impl Main {
                 self.focus_search = true;
             }
             (Cmd::Settings, _) => {
-                self.page = if self.page == Page::Settings { Page::Search } else { Page::Settings };
+                if let Some(c) = &self.core.catalog {
+                    // Quizá otra app inició sesión mientras tanto.
+                    c.send(iurefiles_catalog::Order::Look);
+                }
+                self.page =
+                    if self.page == Page::Settings && !self.to_accounts { Page::Search } else { Page::Settings };
             }
         }
     }
@@ -1648,7 +1713,7 @@ impl Main {
             self.map_ui(ui);
             return;
         }
-        if self.repeated_empty(ui) || self.meetings_empty(ui) || self.mail_empty(ui) {
+        if self.repeated_empty(ui) || self.hints_empty(ui) || self.meetings_empty(ui) || self.mail_empty(ui) {
             return;
         }
         let Some(found) = self.found.take() else { return };
@@ -1757,7 +1822,8 @@ impl Main {
         let searching = !found.search.text.trim().is_empty();
         let line = d.row_height();
         let talks = &found.talks;
-        let row_h = if searching || !talks.is_empty() || found.mail { line * 1.75 } else { line };
+        let row_h =
+            if searching || !talks.is_empty() || !found.told.is_empty() || found.mail { line * 1.75 } else { line };
         let side = LIST_ICONS.get(self.prefs.list_zoom).copied().unwrap_or(18.0);
         let big = side > 20.0;
         let row_h = if big { row_h.max(side + 8.0) } else { row_h };
@@ -1825,8 +1891,6 @@ impl Main {
                     let (talk, letter) = (talks.get(row.index), letters.letter(r.rec.id));
                     let name = talk.map_or(r.name(), |m| &m.title);
                     let cell = row.cell(COL_NAME);
-                    let used = paint_dots(row.painter(), cell, &org, &r.path);
-                    let cell = cell.with_max_x(cell.right() - used);
                     let id = r.rec.id;
                     let told = talk.map(|m| match &m.hit {
                         Some((Some(at), s, marks)) => shift(&format!("{}  ", crate::talk::clock(*at)), s, marks),
@@ -1834,6 +1898,10 @@ impl Main {
                         None => (meet::has(m), Marks::new()),
                     });
                     let subject = letter.map(|l| (l.subject.clone(), Marks::new()));
+                    let hint = found.told.get(row.index);
+                    let told = told.or_else(|| hint.map(|t| (t.text.clone(), t.marks.clone())));
+                    let mark =
+                        hint.map_or_else(|| kinds::mark(&c), |t| theme::blend(c.surface, t.ink.gamma_multiply(0.35)));
                     let snippet = if told.is_some() {
                         told.as_ref()
                     } else if searching {
@@ -1852,13 +1920,15 @@ impl Main {
                             let pad = ((row_h - line * 1.75) / 2.0).max(0.0);
                             let cell = cell.shrink2(egui::vec2(0.0, pad));
                             let top = cell.with_max_y(cell.top() + line * 0.95);
+                            let used = paint_dots(row.painter(), top, &org, &r.path);
+                            let top = top.with_max_x(top.right() - used);
                             row.text_in(top, Align::Min, name, theme::body_font(&ctx), c.text);
                             // El fragmento sigue por debajo de la carpeta.
                             let below = egui::Rect::from_min_max(
                                 egui::pos2(cell.left(), top.bottom() - 2.0),
                                 egui::pos2(row.cell(2).right(), cell.bottom()),
                             );
-                            let mut job = text::highlighted(s, marks, &font, &strong, c.text_muted, kinds::mark(&c));
+                            let mut job = text::highlighted(s, marks, &font, &strong, c.text_muted, mark);
                             job.wrap = egui::text::TextWrapping::truncate_at_width(below.width());
                             let g = row.painter().layout_job(job);
                             row.painter().with_clip_rect(below).galley(below.min, g, c.text_muted);
@@ -1866,6 +1936,8 @@ impl Main {
                         }
                         // Lo cortado se ve apagado hasta que se pega.
                         None => {
+                            let used = paint_dots(row.painter(), cell, &org, &r.path);
+                            let cell = cell.with_max_x(cell.right() - used);
                             let ink = if clip.is_cut(&r.path) { c.text_muted } else { c.text };
                             row.text_in(cell, Align::Min, name, theme::body_font(&ctx), ink);
                         }
@@ -2005,10 +2077,14 @@ impl Main {
         let talks = self.found.iter().flat_map(|f| &f.talks);
         self.preview.meeting = talks.into_iter().find(|m| m.row.rec.id == row.rec.id).map(|m| m.title.clone());
         self.preview.note = self.mail_preview(&mut row);
+        self.preview.hints = self.hints_of(&row.path);
         let (apps, volume) = (&mut self.apps, &mut self.prefs.volume);
         let cmd = self.preview.show(ui, &row, &text, &self.core, apps, volume);
         if let Some(c) = cmd {
             self.run(&ui.ctx().clone(), c);
+        }
+        if let Some((label, yes)) = self.preview.answer.take() {
+            self.answer(vec![(PathBuf::from(&row.path), label)], yes);
         }
         if std::mem::take(&mut self.preview.again) {
             self.mail_again();

@@ -65,6 +65,7 @@ impl SettingsPage {
             if ui.checkbox(&mut spare, label).changed() {
                 m.core.engine.send(Command::SpareBattery(spare));
             }
+            m.accounts(ui);
             if m.mail.now.installed || m.mail.now.on().next().is_some() {
                 ui.add_space(16.0);
                 section_label(ui, pick("Mail attachments", "Anexos del correo"));
@@ -400,8 +401,8 @@ fn privacy(ui: &mut Ui, m: &mut Main) {
     ui.add_space(16.0);
     section_label(ui, pick("Privacy", "Privacidad"));
     ui.label(pick(
-        "The index is stored encrypted, with its key in the system keyring. IureFiles does not connect to the internet.",
-        "El índice se guarda cifrado, con su llave en el llavero del sistema. IureFiles no se conecta a internet.",
+        "The index is stored encrypted, with its key in the system keyring. IureFiles only connects to the internet to bring your Iurefficient catalogue, if you turn it on; your files are never sent.",
+        "El índice se guarda cifrado, con su llave en el llavero del sistema. IureFiles solo se conecta a internet para traer tu catálogo de Iurefficient, si lo enciendes; tus archivos nunca se envían.",
     ));
     ui.horizontal(|ui| {
         ui.label(RichText::new(text::short_path(&m.index_dir.to_string_lossy())).small().color(c.text_muted));

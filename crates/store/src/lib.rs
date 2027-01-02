@@ -19,9 +19,9 @@ use iurefiles_crypt::{EncBackend, EncDirectory, Keys, MARKER_FILE, Xts};
 use iurefiles_model::{FileRecord, Kind, Status};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
 use serde::{Deserialize, Serialize};
-use tantivy::collector::{Count, TopDocs};
+use tantivy::collector::{Count, DocSetCollector, TopDocs};
 use tantivy::directory::MmapDirectory;
-use tantivy::query::{AllQuery, BooleanQuery, ConstScoreQuery, Occur, Query, TermQuery};
+use tantivy::query::{AllQuery, BooleanQuery, ConstScoreQuery, Occur, PhraseQuery, Query, TermQuery};
 use tantivy::schema::{
     FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions, Value,
 };
@@ -152,6 +152,15 @@ pub struct Search {
 pub struct Results {
     pub total: usize,
     pub ids: Vec<u64>,
+}
+
+/// Una parte de lo que se guarda de un archivo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Name,
+    /// La ruta de su carpeta.
+    Folder,
+    Body,
 }
 
 /// Dónde está cada cosa buscada dentro de un texto, para resaltarla.
@@ -431,6 +440,34 @@ impl Store {
             Sort::Name => by!(top.order_by_string_fast_field("order", Order::Asc)),
             Sort::NameDesc => by!(top.order_by_string_fast_field("order", Order::Desc)),
         }
+    }
+
+    /// Todos los archivos donde estas palabras aparecen completas y seguidas.
+    pub fn with_phrase(&self, part: Part, text: &str) -> Result<Vec<u64>> {
+        let field = match part {
+            Part::Name => self.f.name,
+            Part::Folder => self.f.folder,
+            Part::Body => self.f.body,
+        };
+        let words = query::fold(text, &mut analyzer());
+        let terms: Vec<Term> = words.split(' ').map(|w| Term::from_field_text(field, w)).collect();
+        let q: Box<dyn Query> = match words.split(' ').collect::<Vec<_>>().as_slice() {
+            [""] => return Ok(Vec::new()),
+            [w] => query::exact(field, w),
+            _ => Box::new(PhraseQuery::new(terms)),
+        };
+        let searcher = self.reader.searcher();
+        let docs = searcher.search(&q, &DocSetCollector)?;
+        Ok(self.ids(&searcher, 0, docs.into_iter().collect())?.ids)
+    }
+
+    /// Cuántos archivos hay.
+    pub fn len(&self) -> u64 {
+        self.reader.searcher().num_docs()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Los archivos que están directamente en `dir`; `dirs` son las carpetas que hay dentro.

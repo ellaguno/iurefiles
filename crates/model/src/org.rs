@@ -43,9 +43,39 @@ pub struct Label {
     pub name: String,
     /// Otras formas de llamarle, que también lo encuentran.
     pub aliases: Vec<String>,
+    /// RFC, correo, número de expediente: lo que, si aparece en un archivo, dice que es suyo.
+    pub keys: Vec<String>,
     /// El cliente al que pertenece.
     pub client: Option<u64>,
     pub color: u8,
+    /// De qué catálogo viene, si no se creó aquí.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<Remote>,
+}
+
+/// Un cliente, proyecto o contacto como lo dio Iurefficient la última vez. Lo que el usuario cambie
+/// aquí se nota al compararlo con esto, y se respeta.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Remote {
+    /// `host[:puerto]`.
+    pub instance: String,
+    pub kind: LabelKind,
+    pub id: String,
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub keys: Vec<String>,
+    /// El `id` de su cliente en la misma instancia.
+    pub client: Option<String>,
+    /// Ya estaba aquí antes de venir en el catálogo: es del usuario.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
+}
+
+impl Remote {
+    pub fn is(&self, o: &Remote) -> bool {
+        (&self.instance, self.kind, &self.id) == (&o.instance, o.kind, &o.id)
+    }
 }
 
 /// Lo que distingue a un archivo aunque cambie de nombre, según el sistema de archivos.
@@ -85,11 +115,14 @@ pub struct Linked {
     pub print: Option<String>,
     pub place: Place,
     pub labels: BTreeSet<u64>,
+    /// Lo que el usuario dijo que no es: no se le vuelve a sugerir.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub refused: BTreeSet<u64>,
 }
 
 impl Linked {
     pub fn is_lost(&self) -> bool {
-        matches!(self.place, Place::Lost { .. })
+        matches!(self.place, Place::Lost { .. }) && !self.labels.is_empty()
     }
 
     /// Su número en el índice, si está.

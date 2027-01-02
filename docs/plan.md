@@ -288,8 +288,8 @@ No hay herramientas para abrir, mover, borrar, etiquetar o ligar. Con la fase 3,
 **Cómo funciona.** redb admite un solo proceso, así que la ventana y `iurefiles --mcp` no pueden abrir el índice
 a la vez. Se copia lo que ya hace `iuredesk-mcp-server`: con la app abierta, la llamada pasa por un puente
 local a su proceso; con la app cerrada, se abre el índice solo durante la llamada. El protocolo es el mismo de
-IureOCR e IureDesk, pero escrito aparte en `crates/mcp`: `iurefficient-connect` traería un cliente HTTP a un
-programa que promete no conectarse a internet.
+IureOCR e IureDesk, pero escrito aparte en `crates/mcp`: `iurefficient-connect` traería un cliente HTTP al
+proceso que contesta a un asistente.
 
 ### 7.2 Reuniones de IureTranscribe
 
