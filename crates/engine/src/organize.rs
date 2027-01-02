@@ -27,6 +27,11 @@ pub enum Order {
         label: Label,
         on: bool,
     },
+    /// Contesta sugerencias: qué archivo, qué etiqueta. `yes`: si es suyo; `None` quita la respuesta.
+    Answer {
+        pairs: Vec<(PathBuf, u64)>,
+        yes: Option<bool>,
+    },
     Label(Label),
     RemoveLabel(u64),
     Save(Saved),
@@ -98,6 +103,19 @@ pub fn run(store: &Store, o: &Order) -> Res<(u64, u64)> {
             })?;
             (found.len() as u64, skipped)
         }
+        Order::Answer { pairs, yes } => {
+            let paths: Vec<PathBuf> = pairs.iter().map(|(p, _)| p.clone()).collect();
+            let (found, skipped) = targets(store, &paths)?;
+            let of: HashMap<&str, &Target> = found.iter().map(|t| (t.path.as_str(), t)).collect();
+            org.change(|s| {
+                for (p, label) in pairs {
+                    if let Some(t) = of.get(p.to_string_lossy().as_ref()) {
+                        s.mark(t, *label, *yes);
+                    }
+                }
+            })?;
+            (found.len() as u64, skipped)
+        }
         Order::Label(l) => {
             org.change(|s| s.put_label(l.clone()))?;
             (0, 0)
@@ -116,7 +134,14 @@ pub fn run(store: &Store, o: &Order) -> Res<(u64, u64)> {
         }
         Order::Found { file, path } => found(store, *file, path)?,
         Order::Drop(ids) => {
-            org.change(|s| ids.iter().for_each(|id| s.edit(*id, |f| f.labels.clear())))?;
+            org.change(|s| {
+                ids.iter().for_each(|id| {
+                    s.edit(*id, |f| {
+                        f.labels.clear();
+                        f.refused.clear();
+                    })
+                })
+            })?;
             (ids.len() as u64, 0)
         }
         Order::Export(to) => {
@@ -124,7 +149,7 @@ pub fn run(store: &Store, o: &Order) -> Res<(u64, u64)> {
             let now = org.now();
             let text = if csv { to_csv(&now) } else { serde_json::to_string_pretty(&to_backup(&now))? };
             std::fs::write(to, text)?;
-            (now.files.len() as u64, 0)
+            (now.files.values().filter(|f| !f.labels.is_empty()).count() as u64, 0)
         }
         Order::Import(from) => {
             if std::fs::metadata(from)?.len() > MAX_IMPORT {
@@ -176,10 +201,13 @@ fn found(store: &Store, file: u64, path: &str) -> Res<(u64, u64)> {
         if s.at_path(&t.path).is_some() {
             // Ya tenía vínculos propios: se le suman los del perdido.
             old.labels.iter().for_each(|l| s.link(&t, *l, true));
-            s.edit(file, |f| f.labels.clear());
+            s.edit(file, |f| {
+                f.labels.clear();
+                f.refused.clear();
+            });
         } else {
             s.edit(file, |f| {
-                let labels = std::mem::take(&mut f.labels);
+                let (labels, refused) = (std::mem::take(&mut f.labels), std::mem::take(&mut f.refused));
                 let place = Place::Here(t.at);
                 *f = Linked {
                     id: file,
@@ -190,6 +218,7 @@ fn found(store: &Store, file: u64, path: &str) -> Res<(u64, u64)> {
                     print: None,
                     place,
                     labels,
+                    refused,
                 };
             });
         }
@@ -219,6 +248,9 @@ struct BackupFile {
     #[serde(default)]
     sha256: Option<String>,
     etiquetas: BTreeSet<u64>,
+    /// Lo que no es suyo.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    rechazadas: BTreeSet<u64>,
 }
 
 fn to_backup(s: &iurefiles_store::org::State) -> Backup {
@@ -228,6 +260,7 @@ fn to_backup(s: &iurefiles_store::org::State) -> Backup {
         modificado: f.mtime,
         sha256: f.print.clone().filter(|p| !p.is_empty()),
         etiquetas: f.labels.clone(),
+        rechazadas: f.refused.clone(),
     };
     Backup {
         formato: FORMAT.into(),
@@ -282,8 +315,13 @@ fn import(store: &Store, b: Backup) -> Res<(u64, u64)> {
             // Con el mismo tamaño y fecha es el mismo; si cambió, lo dirá su contenido.
             match here.get(f.ruta.as_str()).filter(|t| (t.size, t.mtime) == (f.bytes, f.modificado)) {
                 Some(t) => {
+                    for l in f.rechazadas.iter().filter_map(|l| ids.get(l)) {
+                        if !s.at_path(&t.path).is_some_and(|f| f.labels.contains(l)) {
+                            s.mark(t, *l, Some(false));
+                        }
+                    }
                     labels.iter().for_each(|l| s.link(t, *l, true));
-                    n += 1;
+                    n += u64::from(!labels.is_empty());
                 }
                 None if !labels.is_empty() => {
                     let print = f.sha256.as_deref().filter(|p| !p.is_empty());
@@ -304,6 +342,7 @@ fn import(store: &Store, b: Backup) -> Res<(u64, u64)> {
                             // Cualquiera con su contenido es él.
                             place: Place::Lost { mark: 0, maybe: Vec::new() },
                             labels,
+                            refused: BTreeSet::new(),
                         }),
                     }
                     away += 1;

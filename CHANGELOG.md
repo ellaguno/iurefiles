@@ -2,6 +2,14 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
+## Sin publicar
+
+- **Sugerencias.** IureFiles propone de qué cliente, proyecto o contacto es cada archivo **y dice por qué**: su RFC está
+  en el texto, está en una carpeta con su nombre, los demás de su carpeta ya lo son. Se aceptan de una en una o en
+  bloque, se deshacen, y lo que digas que no es no se vuelve a sugerir. Todo se calcula en tu equipo.
+- Un cliente, proyecto o contacto puede llevar **los datos con que se reconoce**: RFC, correo, número de expediente.
+- El mapa de tamaños está en la barra lateral, en **Organizar › Qué ocupa espacio**. Antes solo era un icono de arriba.
+
 ## 0.6.0
 
 Tus reuniones y los archivos que te mandan por correo, junto a los demás. Y por primera vez, paquetes para Windows y

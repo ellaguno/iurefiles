@@ -43,6 +43,8 @@ pub struct Label {
     pub name: String,
     /// Otras formas de llamarle, que también lo encuentran.
     pub aliases: Vec<String>,
+    /// RFC, correo, número de expediente: lo que, si aparece en un archivo, dice que es suyo.
+    pub keys: Vec<String>,
     /// El cliente al que pertenece.
     pub client: Option<u64>,
     pub color: u8,
@@ -85,11 +87,14 @@ pub struct Linked {
     pub print: Option<String>,
     pub place: Place,
     pub labels: BTreeSet<u64>,
+    /// Lo que el usuario dijo que no es: no se le vuelve a sugerir.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub refused: BTreeSet<u64>,
 }
 
 impl Linked {
     pub fn is_lost(&self) -> bool {
-        matches!(self.place, Place::Lost { .. })
+        matches!(self.place, Place::Lost { .. }) && !self.labels.is_empty()
     }
 
     /// Su número en el índice, si está.

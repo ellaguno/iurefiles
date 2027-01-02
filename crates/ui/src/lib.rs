@@ -15,6 +15,7 @@ mod early;
 mod filters;
 mod grid;
 mod header;
+mod hints;
 mod kinds;
 mod mail;
 mod map;

@@ -64,6 +64,10 @@ They are kept encrypted next to the index, never inside your files, and **follow
 moved, even outside IureFiles. When it is not certain which file it is, IureFiles asks instead of guessing. They can
 be exported to JSON (a full backup, which can be imported) or CSV; the exported file is not encrypted.
 
+**Suggestions** propose whose each file is and say why: its tax ID is in the text, it is in a folder with that name,
+the rest of its folder already is. Give a client, project or contact the data it is recognized by and accept them one
+by one or all at once. Nothing is linked by itself, and it is all worked out on your computer.
+
 ## Meetings
 
 With IureTranscribe installed, your meetings show up in the sidebar: each recording with its minutes, summary and

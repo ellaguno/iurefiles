@@ -116,7 +116,7 @@ impl Main {
             let mut go: Option<Option<PathBuf>> = None;
 
             if self.section(ui, "carpetas", pick("Folders", "Carpetas")) {
-                let all = self.under.is_none() && self.repeated.is_none() && !self.meet.on && !self.mail.on;
+                let all = self.under.is_none() && !self.on_list();
                 let files = s.ready.then_some(s.files);
                 if row(ui, &|p, r, i, a| icons::paint(p, r, Icon::Inbox, i, a), pick("All", "Todas"), files, all)
                     .clicked()

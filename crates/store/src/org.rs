@@ -113,10 +113,12 @@ impl State {
         self.labels.remove(&id);
         self.dirty.insert(Dirty::Label(id));
         self.orphan(id);
-        let with: Vec<u64> = self.files.values().filter(|f| f.labels.contains(&id)).map(|f| f.id).collect();
+        let has = |f: &&Linked| f.labels.contains(&id) || f.refused.contains(&id);
+        let with: Vec<u64> = self.files.values().filter(has).map(|f| f.id).collect();
         for f in with {
             self.edit(f, |f| {
                 f.labels.remove(&id);
+                f.refused.remove(&id);
             });
         }
         let saved: Vec<u64> = self.saved.values().filter(|s| s.label == Some(id)).map(|s| s.id).collect();
@@ -138,20 +140,32 @@ impl State {
         self.dirty.insert(Dirty::Saved(id));
     }
 
-    /// Pone o quita una etiqueta a un archivo del índice.
+    /// Pone o quita una etiqueta a un archivo del índice. Lo que se quita no se vuelve a sugerir.
     pub fn link(&mut self, t: &Target, label: u64, on: bool) {
+        if on {
+            self.mark(t, label, Some(true));
+        } else if self.at_path(&t.path).is_some_and(|f| f.labels.contains(&label)) {
+            self.mark(t, label, Some(false));
+        }
+    }
+
+    /// Lo liga, o recuerda que no es suyo. `None`: como si nunca se hubiera dicho.
+    pub fn mark(&mut self, t: &Target, label: u64, yes: Option<bool>) {
         if !self.labels.contains_key(&label) {
             return;
         }
+        let one = |on: bool| if on { [label].into() } else { BTreeSet::new() };
         match self.by_path.get(&t.path).copied() {
             Some(f) => self.edit(f, |f| {
-                if on {
-                    f.labels.insert(label)
-                } else {
-                    f.labels.remove(&label)
+                f.labels.remove(&label);
+                f.refused.remove(&label);
+                match yes {
+                    Some(true) => f.labels.insert(label),
+                    Some(false) => f.refused.insert(label),
+                    None => false,
                 };
             }),
-            None if on => {
+            None if yes.is_some() => {
                 self.add_file(Linked {
                     id: 0,
                     path: t.path.clone(),
@@ -160,7 +174,8 @@ impl State {
                     node: t.node,
                     print: None,
                     place: Place::Here(t.at),
-                    labels: [label].into(),
+                    labels: one(yes == Some(true)),
+                    refused: one(yes == Some(false)),
                 });
             }
             None => {}
@@ -177,7 +192,8 @@ impl State {
         self.files.insert(f.id, f);
     }
 
-    /// Cambia un archivo ligado. Sin etiquetas, deja de recordarse.
+    /// Cambia un archivo ligado. Sin etiquetas deja de recordarse, salvo que haya algo que no es suyo y
+    /// siga en su lugar.
     pub fn edit(&mut self, id: u64, change: impl FnOnce(&mut Linked)) {
         let Some(f) = self.files.get_mut(&id) else { return };
         let old = f.clone();
@@ -189,7 +205,8 @@ impl State {
         if self.by_path.get(&old.path) == Some(&id) {
             self.by_path.remove(&old.path);
         }
-        if f.labels.is_empty() {
+        let gone = matches!(f.place, Place::Lost { .. } | Place::Trashed);
+        if f.labels.is_empty() && (f.refused.is_empty() || gone) {
             self.files.remove(&id);
         } else if f.here().is_some() {
             self.by_path.insert(f.path.clone(), id);

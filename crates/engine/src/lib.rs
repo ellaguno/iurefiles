@@ -19,6 +19,7 @@ mod power;
 mod previews;
 pub mod prints;
 mod settle;
+pub mod suggest;
 mod watch;
 
 pub use browse::{Listing, Look, is_indexed, list};

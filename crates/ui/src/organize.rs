@@ -150,6 +150,7 @@ pub(crate) struct Assign {
 pub(crate) struct Edit {
     label: Label,
     aliases: String,
+    keys: String,
     fresh: bool,
 }
 
@@ -267,6 +268,28 @@ impl Main {
             });
             r.on_hover_text(self.describe(s));
         }
+        let (sure, all) = self.hints.count;
+        let name = pick("Suggestions", "Sugerencias");
+        let spark = |p: &_, r, ink, a| icons::paint(p, r, Icon::Sparkle, ink, a);
+        let r = side_row(ui, spark, name, (sure > 0).then_some(sure as u64), self.hints.on);
+        let tip = pick(
+            "Which client or project your files seem to be from",
+            "De qué cliente o proyecto parecen ser tus archivos",
+        );
+        let more = format!(
+            "{tip}\n{} {}",
+            text::count(all as u64),
+            pick("in all, with the less sure", "en total, con las menos seguras")
+        );
+        if r.on_hover_text(if all > sure { &more } else { tip }).clicked() {
+            self.run(&ctx, Cmd::Hints);
+        }
+        let map = self.on_map();
+        let paint = |p: &_, r, ink, a| crate::kinds::paint_cmd(p, r, Cmd::ViewMap, ink, a);
+        let r = paint_icon(ui, &paint, pick("What takes up space", "Qué ocupa espacio"), map);
+        if r.on_hover_text(Cmd::ViewMap.tip(&ctx)).clicked() {
+            self.run(&ctx, if map { Cmd::ViewList } else { Cmd::ViewMap });
+        }
         let copies = pick("Duplicate files", "Archivos repetidos");
         if row_with(ui, Icon::Sheet, copies, self.repeated.is_some()).clicked() {
             self.run(&ctx, Cmd::Repeated);
@@ -338,6 +361,10 @@ impl Main {
         self.dialog = Some(edit(self.new_label(LabelKind::Etiqueta, "")));
     }
 
+    pub(crate) fn ask_new_client(&mut self) {
+        self.dialog = Some(edit(self.new_label(LabelKind::Cliente, "")));
+    }
+
     fn new_label(&self, kind: LabelKind, name: &str) -> Label {
         // Un color distinto cada vez, mientras alcancen.
         let color = (self.shelf.now.labels.len() % COLORS.len()) as u8;
@@ -358,6 +385,9 @@ impl Main {
         if let Some(e) = o.error {
             let msg = format!("{} {e}", pick("It could not be saved:", "No se pudo guardar:"));
             self.toasts.push(Severity::Error, msg, None, 9.0);
+            if let Order::Answer { pairs, .. } = &o.order {
+                self.answers_failed(pairs);
+            }
             return;
         }
         let msg = match &o.order {
@@ -550,6 +580,19 @@ impl Main {
                 let r = ui.add(egui::TextEdit::singleline(&mut e.aliases).hint_text(hint).desired_width(280.0));
                 r.ctx.accesskit_node_builder(r.id, |n| n.set_label(also));
                 ui.end_row();
+                // Una etiqueta no es de nadie: no hay con qué reconocerla.
+                if e.label.kind != LabelKind::Etiqueta {
+                    let keys = pick("Recognize by", "Se reconoce por");
+                    ui.label(muted(keys));
+                    let hint = pick("Tax ID, email, case number…", "RFC, correo, número de expediente…");
+                    let r = ui.add(egui::TextEdit::singleline(&mut e.keys).hint_text(hint).desired_width(280.0));
+                    r.ctx.accesskit_node_builder(r.id, |n| n.set_label(keys));
+                    r.on_hover_text(pick(
+                        "Separated by commas. Files that have any of these are suggested as theirs.",
+                        "Separados por comas. Los archivos que tengan alguno de estos datos se sugieren como suyos.",
+                    ));
+                    ui.end_row();
+                }
                 ui.label(muted(pick("Color", "Color")));
                 swatches(ui, &mut e.label.color);
                 ui.end_row();
@@ -568,7 +611,8 @@ impl Main {
             save |= fits && ui.input(|i| i.key_pressed(Key::Enter));
         });
         if save {
-            e.label.aliases = e.aliases.split(',').map(str::trim).filter(|a| !a.is_empty()).map(Into::into).collect();
+            let list = |t: &str| t.split(',').map(str::trim).filter(|a| !a.is_empty()).map(Into::into).collect();
+            (e.label.aliases, e.label.keys) = (list(&e.aliases), list(&e.keys));
             self.core.org.send(Order::Label(e.label));
             return None;
         }
@@ -677,7 +721,8 @@ impl Main {
 
 fn edit(label: Label) -> Dialog {
     let aliases = label.aliases.join(", ");
-    Dialog::Label(Edit { label, aliases, fresh: true })
+    let keys = label.keys.join(", ");
+    Dialog::Label(Edit { label, aliases, keys, fresh: true })
 }
 
 fn short_parent(path: &str) -> String {

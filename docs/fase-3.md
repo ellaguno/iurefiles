@@ -6,7 +6,8 @@ En construcción. Lo que pide el [plan](plan.md) y cómo va.
 |---|---|
 | Reuniones de IureTranscribe (§7.2) | Lista, probada con datos de ejemplo |
 | Anexos del correo de IureDesk (§7.3) | Lista, probada con correo de ejemplo; pide una versión de IureDesk con las operaciones nuevas |
-| Catálogo, sugerencias con motivo y reglas por carpeta (§6) | Falta |
+| Sugerencias con motivo (§6.1) | Lista con los clientes, proyectos y contactos creados aquí; probada con archivos de ejemplo |
+| Catálogo de Iurefficient y reglas por carpeta (§6.1) | Falta |
 | Subir copia, panel en IureDesk y filtros de entidades por MCP | Falta |
 
 ## Reuniones
@@ -38,6 +39,24 @@ En construcción. Lo que pide el [plan](plan.md) y cómo va.
   extensión.
 
 **Sin probar:** buzones reales grandes, macOS y Windows a mano. Los anexos de mensajes cifrados no salen.
+
+## Sugerencias
+
+- Se calculan en el equipo, en `engine/src/suggest.rs`: una consulta al índice por cada nombre y dato, sin volver a
+  leer los archivos. Nada se liga solo y las etiquetas sueltas no se sugieren: no son de nadie.
+- Cada cliente, proyecto o contacto puede llevar los datos con que **se reconoce**: RFC, correo, número de expediente.
+- **Seguras:** uno de esos datos en el texto, el nombre o la carpeta; una carpeta que se llama igual; una carpeta donde
+  más de la mitad, y al menos tres, ya son suyos. **Las demás:** su nombre completo en el texto o en el nombre, o un
+  número de menos de seis cifras. Un nombre de persona en el texto, o de una sola palabra, solo acompaña a otra razón.
+- Un dato cuenta solo si está entero: `ana@x.com` no es `mariana@x.com`, ni `12/2024` es parte de `5/12/2024`. Un RFC
+  vale con guiones o sin ellos, y `12/2024` también como `12-2024`.
+- Lo que está en más de la mitad de los archivos no cuenta: son los datos del propio despacho.
+- Si se sugiere un proyecto, no se repite su cliente. Si algo no es de un cliente, tampoco de sus proyectos.
+- Un rechazo se guarda con el archivo, así que lo sigue si se mueve, y va en el respaldo. Quitar un vínculo a mano
+  cuenta como rechazo.
+
+**Falta:** medir el 90 % de aciertos que pide el plan con archivos reales, y usar a los participantes de una reunión y al
+remitente de un correo como motivo.
 
 ## Lo que falta probar de las reuniones
 
