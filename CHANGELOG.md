@@ -2,6 +2,10 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
+## Sin publicar
+
+- **Icono nuevo**, con la «e» de Iurefficient: su copa es ahora una carpeta con una lupa.
+
 ## 0.6.0
 
 Tus reuniones y los archivos que te mandan por correo, junto a los demás. Y por primera vez, paquetes para Windows y
