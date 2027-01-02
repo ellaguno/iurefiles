@@ -2,7 +2,9 @@
 
 Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su release.
 
-## Sin publicar
+## 0.7.0
+
+IureFiles reconoce de quién es cada archivo, y te dice por qué.
 
 - **Sugerencias.** IureFiles propone de qué cliente, proyecto o contacto es cada archivo **y dice por qué**: su RFC está
   en el texto, está en una carpeta con su nombre, los demás de su carpeta ya lo son. Se aceptan de una en una o en
@@ -15,6 +17,7 @@ Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su
   archivos no llenan la barra lateral: están en **Ver todos**.
 - En una ventana angosta, la vista previa ya no aplasta la lista: aparece cuando cabe.
 - El mapa de tamaños está en la barra lateral, en **Organizar › Qué ocupa espacio**. Antes solo era un icono de arriba.
+- **Icono nuevo**, con la «e» de Iurefficient: su copa es ahora una carpeta con una lupa.
 
 ## 0.6.0
 

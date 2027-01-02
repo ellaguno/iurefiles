@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Icono de IureFiles (Apache-2.0): una carpeta y una lupa. Dibujado a mano, con los colores de la suite. -->
+  <!-- Icono de IureFiles: la «e» de Iurefficient, con su copa vuelta carpeta y una lupa dentro. -->
   <rect width="1024" height="1024" rx="200" fill="#11284C"/>
-  <path d="M144 320a72 72 0 0 1 72-72h190l84 88h318a72 72 0 0 1 72 72v320a72 72 0 0 1-72 72H216a72 72 0 0 1-72-72z" fill="#0650EC"/>
-  <path d="M144 420h736v308a72 72 0 0 1-72 72H216a72 72 0 0 1-72-72z" fill="#FFFFFF"/>
-  <circle cx="488" cy="584" r="104" fill="none" stroke="#11284C" stroke-width="56"/>
-  <path d="M566 662l92 92" stroke="#11284C" stroke-width="64" stroke-linecap="round"/>
+  <path d="M254 142a44 44 0 0 1 44-44h132a44 44 0 0 1 32 14l50 52h230a28 28 0 0 1 28 28v22a258 258 0 0 1-516 0z" fill="#0650EC"/>
+  <circle cx="498" cy="278" r="80" fill="none" stroke="#FFFFFF" stroke-width="42"/>
+  <path d="M565 345l46 46" stroke="#FFFFFF" stroke-width="47" stroke-linecap="round"/>
+  <path d="M242 547h540v114H393a119 119 0 0 0 219 65h155a270 270 0 0 1-525-89z" fill="#FFFFFF"/>
 </svg>
