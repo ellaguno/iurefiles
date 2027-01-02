@@ -10,6 +10,7 @@ use iurefiles_engine::Command;
 use iurefiles_model::Saved;
 use iurefiles_ops::{BadName, Decision, Error, Event, Kind, Op, Question, Report, Side, names};
 
+use crate::account::SignIn;
 use crate::app::{Main, folder_name};
 use crate::clip::Asked;
 use crate::commands::Cmd;
@@ -34,12 +35,13 @@ pub(crate) enum Dialog {
     },
     Failed(Vec<(String, String)>),
     Assign(Assign),
-    Label(Edit),
+    Label(Box<Edit>),
     Save {
         saved: Saved,
         fresh: bool,
     },
     Lost,
+    SignIn(SignIn),
     /// Se soltaron aquí desde otra aplicación.
     Dropped {
         paths: Vec<PathBuf>,
@@ -281,6 +283,7 @@ impl Main {
             Dialog::Label(e) => self.edit_ui(ctx, e),
             Dialog::Save { saved, fresh } => self.save_ui(ctx, saved, fresh),
             Dialog::Lost => self.lost_ui(ctx),
+            Dialog::SignIn(s) => self.sign_in_ui(ctx, s),
         };
         if keep.is_none() {
             ctx.request_repaint();

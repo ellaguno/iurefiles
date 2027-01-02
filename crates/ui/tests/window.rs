@@ -66,7 +66,7 @@ impl Host for TestHost {
         let key = StoreKey::from_hex(&self.key.to_hex());
         let (run, data) = (self.dir.with_file_name("iuredesk"), self.dir.with_file_name("correo"));
         let desk = Desk { index: self.dir.clone(), key, desk: run, data };
-        let sisters = Sisters { transcribe: Some(homes(&self.dir)), desk: Some(desk) };
+        let sisters = Sisters { transcribe: Some(homes(&self.dir)), desk: Some(desk), suite: None };
         Core::start(store, &self.dir, ReadOptions::new(worker), media, trash, sisters, wake)
             .map_err(|e| Blocked::Other(e.to_string()))
     }

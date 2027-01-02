@@ -4,21 +4,27 @@
 //! Todo vive en memoria; quien lee toma una copia que nadie le cambia ([`Org::now`]) y no espera a
 //! quien escribe.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use iurefiles_model::{FileId, Label, LabelKind, Linked, Place, Saved};
+use iurefiles_model::{FileId, Label, LabelKind, Linked, Place, Remote, Saved};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::{Result, analyzer, query, write};
 
+#[path = "catalog.rs"]
+mod catalog;
+pub use catalog::Synced;
+
 const LABELS: TableDefinition<u64, &[u8]> = TableDefinition::new("labels");
 const LINKED: TableDefinition<u64, &[u8]> = TableDefinition::new("linked");
 const SAVED: TableDefinition<u64, &[u8]> = TableDefinition::new("saved");
+/// Lo que el usuario borró de un catálogo: no vuelve.
+const SKIPPED: TableDefinition<u64, &[u8]> = TableDefinition::new("skipped");
 const NEXT: TableDefinition<&str, u64> = TableDefinition::new("next");
 const LOG: TableDefinition<u64, &[u8]> = TableDefinition::new("log");
 /// Consultas de asistentes que se recuerdan.
@@ -52,6 +58,7 @@ enum Dirty {
     Label(u64),
     File(u64),
     Saved(u64),
+    Skipped(u64),
 }
 
 /// Todo lo organizado, en un momento dado.
@@ -60,6 +67,7 @@ pub struct State {
     pub labels: BTreeMap<u64, Label>,
     pub files: BTreeMap<u64, Linked>,
     pub saved: BTreeMap<u64, Saved>,
+    skipped: BTreeMap<u64, Remote>,
     /// Archivos de cada etiqueta que están en el índice; los de un cliente incluyen los de sus
     /// proyectos y contactos.
     pub counts: HashMap<u64, u64>,
@@ -79,7 +87,9 @@ impl State {
     /// Guarda una etiqueta, nueva si su `id` es cero. Si ya hay otra igual, devuelve esa.
     pub fn put_label(&mut self, mut l: Label) -> u64 {
         l.name = l.name.split_whitespace().collect::<Vec<_>>().join(" ");
-        let same = |o: &&Label| o.id != l.id && o.kind == l.kind && fold(&o.name) == fold(&l.name);
+        let name = fold(&l.name);
+        let twin = |o: &Label| matches!((&o.remote, &l.remote), (Some(a), Some(b)) if a.is(b));
+        let same = |o: &&Label| o.id != l.id && (o.kind == l.kind && fold(&o.name) == name || twin(o));
         if l.name.is_empty() {
             return 0;
         }
@@ -109,7 +119,17 @@ impl State {
         }
     }
 
+    /// La borra el usuario: si es de un catálogo, no vuelve a salir.
     pub fn remove_label(&mut self, id: u64) {
+        if let Some(r) = self.labels.get(&id).and_then(|l| l.remote.clone()) {
+            let n = self.new_id();
+            self.skipped.insert(n, r);
+            self.dirty.insert(Dirty::Skipped(n));
+        }
+        self.drop_label(id);
+    }
+
+    fn drop_label(&mut self, id: u64) {
         self.labels.remove(&id);
         self.dirty.insert(Dirty::Label(id));
         self.orphan(id);
@@ -227,8 +247,9 @@ impl State {
 
     /// Las de un tipo, por nombre.
     pub fn of_kind(&self, k: LabelKind) -> Vec<&Label> {
+        let mut an = analyzer();
         let mut v: Vec<&Label> = self.labels.values().filter(|l| l.kind == k).collect();
-        v.sort_by_cached_key(|l| fold(&l.name));
+        v.sort_by_cached_key(|l| query::fold(&l.name, &mut an));
         v
     }
 
@@ -244,12 +265,13 @@ impl State {
         if want.is_empty() {
             return BTreeSet::new();
         }
-        let hit = |name: &String| {
-            let name = fold(name);
+        let mut an = analyzer();
+        let mut hit = |name: &String| {
+            let name = query::fold(name, &mut an);
             if whole { name == want } else { format!(" {name}").contains(&format!(" {want}")) }
         };
         let all = self.labels.values().filter(|l| kind.is_none_or(|k| k == l.kind));
-        all.filter(|l| hit(&l.name) || l.aliases.iter().any(hit)).flat_map(|l| self.family(l.id)).collect()
+        all.filter(|l| hit(&l.name) || l.aliases.iter().any(&mut hit)).flat_map(|l| self.family(l.id)).collect()
     }
 
     /// Los números en el índice de lo que tenga alguna de estas etiquetas.
@@ -300,7 +322,7 @@ pub struct Org {
 
 impl Org {
     pub(crate) fn open(db: Database) -> Result<Self> {
-        let all = [LABELS, LINKED, SAVED, LOG];
+        let all = [LABELS, LINKED, SAVED, SKIPPED, LOG];
         let tx = db.begin_read()?;
         if tx.open_table(NEXT).is_err() || all.iter().any(|t| tx.open_table(*t).is_err()) {
             let tx = write(&db)?;
@@ -315,6 +337,7 @@ impl Org {
             labels: load(&db, LABELS)?,
             files: load(&db, LINKED)?,
             saved: load(&db, SAVED)?,
+            skipped: load(&db, SKIPPED)?,
             next,
             ..State::default()
         };
@@ -344,11 +367,13 @@ impl Org {
         let tx = write(&self.db)?;
         {
             let (mut l, mut f, mut v) = (tx.open_table(LABELS)?, tx.open_table(LINKED)?, tx.open_table(SAVED)?);
+            let mut k = tx.open_table(SKIPPED)?;
             for d in dirty {
                 match d {
                     Dirty::Label(id) => save(&mut l, id, s.labels.get(&id))?,
                     Dirty::File(id) => save(&mut f, id, s.files.get(&id))?,
                     Dirty::Saved(id) => save(&mut v, id, s.saved.get(&id))?,
+                    Dirty::Skipped(id) => save(&mut k, id, s.skipped.get(&id))?,
                 }
             }
             tx.open_table(NEXT)?.insert("id", s.next)?;

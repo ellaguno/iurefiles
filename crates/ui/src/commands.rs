@@ -25,6 +25,8 @@ pub enum Cmd {
     SaveSearch,
     Repeated,
     Hints,
+    /// Las cuentas de Iurefficient.
+    Accounts,
     Meetings,
     /// Los anexos de IureDesk.
     Mail,
@@ -52,7 +54,7 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 42] = [
+    pub const ALL: [Cmd; 43] = [
         Cmd::Open,
         Cmd::Reveal,
         Cmd::CopyPath,
@@ -72,6 +74,7 @@ impl Cmd {
         Cmd::SaveSearch,
         Cmd::Repeated,
         Cmd::Hints,
+        Cmd::Accounts,
         Cmd::Meetings,
         Cmd::Mail,
         Cmd::SeeMail,
@@ -118,6 +121,7 @@ impl Cmd {
             Cmd::SaveSearch => "search.save",
             Cmd::Repeated => "organize.duplicates",
             Cmd::Hints => "organize.suggestions",
+            Cmd::Accounts => "apps.iurefficient",
             Cmd::Meetings => "apps.meetings",
             Cmd::Mail => "apps.mail",
             Cmd::SeeMail => "mail.show",
@@ -165,6 +169,9 @@ impl Cmd {
             Cmd::SaveSearch => pick("Save this search…", "Guardar esta búsqueda…"),
             Cmd::Repeated => pick("Find duplicate files", "Buscar archivos repetidos"),
             Cmd::Hints => pick("See suggested links", "Ver sugerencias de vínculos"),
+            Cmd::Accounts => {
+                pick("Bring clients and projects from Iurefficient…", "Traer clientes y proyectos de Iurefficient…")
+            }
             Cmd::Meetings => pick("See your meetings", "Ver tus reuniones"),
             Cmd::Mail => pick("See your mail attachments", "Ver los anexos de tu correo"),
             Cmd::SeeMail => pick("See the message", "Ver el correo"),
@@ -210,6 +217,7 @@ impl Cmd {
             Cmd::SaveSearch => Icon::Star,
             Cmd::Repeated => Icon::Sheet,
             Cmd::Hints => Icon::Sparkle,
+            Cmd::Accounts => Icon::Cloud,
             Cmd::Meetings => Icon::Comment,
             Cmd::Mail => Icon::Attachment,
             Cmd::SeeMail => Icon::Mail,

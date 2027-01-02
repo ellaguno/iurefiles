@@ -396,3 +396,166 @@ fn busca_por_tipo_con_palabras() {
     assert_eq!(understood("todos los videos").kinds, [Kind::Video]);
     assert_eq!(understood("contrato pdf"), Understood::default());
 }
+
+// ------------------------------------------------------------------ catálogo de Iurefficient
+
+fn remote(kind: LabelKind, id: &str, name: &str, keys: &[&str], client: Option<&str>) -> iurefiles_model::Remote {
+    iurefiles_model::Remote {
+        kind,
+        id: id.into(),
+        name: name.into(),
+        keys: keys.iter().map(|k| (*k).into()).collect(),
+        client: client.map(Into::into),
+        ..Default::default()
+    }
+}
+
+const HOST: &str = "uno.iurefficient.com";
+
+fn called(o: &Org) -> Vec<String> {
+    let now = o.now();
+    let of = |l: &Label| {
+        let client = l.client.map(|c| format!(" de {}", now.labels[&c].name)).unwrap_or_default();
+        format!("{}{client} {:?}", l.name, l.keys)
+    };
+    LabelKind::ALL.iter().flat_map(|k| now.of_kind(*k)).map(of).collect()
+}
+
+fn two() -> Vec<iurefiles_model::Remote> {
+    vec![
+        remote(LabelKind::Proyecto, "7", "Amparo", &["EXP-7"], Some("1")),
+        remote(LabelKind::Cliente, "1", "  Acme\n SA ", &["ACM010101AB1"], None),
+    ]
+}
+
+#[test]
+fn el_catalogo_llega_se_actualiza_y_se_va() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::create(&d.path().join("i"), None).unwrap();
+    let o = s.org();
+    let sync = |v| o.change(|s| s.sync(HOST, v, &LabelKind::ALL)).unwrap();
+    assert_eq!(sync(two()), org::Synced { added: 2, removed: 0 });
+    assert_eq!(called(o), [r#"Acme SA ["ACM010101AB1"]"#, r#"Amparo de Acme SA ["EXP-7"]"#]);
+    // Lo mismo otra vez no escribe nada.
+    let rev = o.rev();
+    assert_eq!(sync(two()), org::Synced::default());
+    assert_eq!(o.rev(), rev);
+    // Cambia allá.
+    let mut v = two();
+    v[1] = remote(LabelKind::Cliente, "1", "Acme Internacional", &["ACM010101AB1", "a@acme.mx"], None);
+    sync(v);
+    assert_eq!(called(o)[0], r#"Acme Internacional ["ACM010101AB1", "a@acme.mx"]"#);
+    // Si solo llegó una parte, lo demás no se toca.
+    let none = |kinds: &[LabelKind]| o.change(|s| s.sync(HOST, Vec::new(), kinds)).unwrap();
+    assert_eq!(none(&[LabelKind::Contacto]).removed, 0);
+    assert_eq!(none(&[LabelKind::Cliente]).removed, 0, "es el cliente de un proyecto que se queda");
+    assert_eq!(none(&LabelKind::ALL).removed, 2);
+    assert!(called(o).is_empty());
+}
+
+#[test]
+fn lo_que_cambia_el_usuario_manda_sobre_el_catalogo() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::create(&d.path().join("i"), None).unwrap();
+    let o = s.org();
+    let sync = |v| o.change(|s| s.sync(HOST, v, &LabelKind::ALL)).unwrap();
+    // Creado aquí antes: es el mismo y se queda con lo suyo.
+    let mine =
+        Label { kind: LabelKind::Cliente, name: "acme sa".into(), keys: vec!["mío-1".into()], ..Label::default() };
+    let id = o.change(|s| s.put_label(mine)).unwrap();
+    assert_eq!(sync(two()).added, 1);
+    assert_eq!(called(o)[0], r#"acme sa ["mío-1", "ACM010101AB1"]"#);
+    // Quita un dato y le cambia el nombre al proyecto.
+    o.change(|s| {
+        let mut l = s.labels[&id].clone();
+        l.keys.retain(|k| k != "ACM010101AB1");
+        s.put_label(l);
+        let mut p = s.labels.values().find(|l| l.name == "Amparo").unwrap().clone();
+        p.name = "Amparo directo".into();
+        s.put_label(p);
+    })
+    .unwrap();
+    let mut v = two();
+    v[0].name = "Amparo 2".into();
+    sync(v);
+    assert_eq!(called(o), [r#"acme sa ["mío-1"]"#, r#"Amparo directo de acme sa ["EXP-7"]"#]);
+    // Al desconectar se queda lo que tocó.
+    assert_eq!(o.change(|s| s.forget(HOST)).unwrap(), 0);
+}
+
+#[test]
+fn lo_borrado_no_vuelve_y_lo_ligado_no_se_quita() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::create(&d.path().join("i"), None).unwrap();
+    let o = s.org();
+    let sync = |v| o.change(|s| s.sync(HOST, v, &LabelKind::ALL)).unwrap();
+    let id = |name: &str| o.now().labels.values().find(|l| l.name == name).map(|l| l.id);
+    sync(two());
+    o.change(|s| s.remove_label(id("Amparo").unwrap())).unwrap();
+    assert_eq!(sync(two()), org::Synced::default());
+    assert_eq!(id("Amparo"), None);
+    o.change(|s| s.link(&target(1, "/a/x.pdf"), id("Acme SA").unwrap(), true)).unwrap();
+    assert_eq!(sync(Vec::new()).removed, 0);
+    assert_eq!(o.change(|s| s.forget(HOST)).unwrap(), 0);
+    assert!(id("Acme SA").is_some());
+    // Al volver a conectar es el mismo, y lo borrado regresa.
+    assert_eq!(sync(two()).added, 1);
+    assert!(id("Amparo").is_some());
+}
+
+#[test]
+fn los_nombres_repetidos_se_distinguen() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::create(&d.path().join("i"), None).unwrap();
+    let o = s.org();
+    let v = || {
+        vec![
+            remote(LabelKind::Proyecto, "7", "Amparo", &["EXP-7"], None),
+            remote(LabelKind::Proyecto, "8", "AMPARO", &["EXP-8"], None),
+            remote(LabelKind::Proyecto, "9", "\u{202e}Único\u{200b}", &[], None),
+            remote(LabelKind::Proyecto, "", "sin número", &[], None),
+        ]
+    };
+    for host in [HOST, "dos.iurefficient.com", HOST, "dos.iurefficient.com"] {
+        o.change(|s| s.sync(host, v(), &LabelKind::ALL)).unwrap();
+    }
+    let all: Vec<String> = o.now().of_kind(LabelKind::Proyecto).iter().map(|l| l.name.clone()).collect();
+    assert_eq!(all.len(), 6, "{all:?}");
+    assert!(all.contains(&"Amparo (EXP-7)".into()) && all.contains(&"Único (dos.iurefficient.com)".into()), "{all:?}");
+    assert_eq!(o.change(|s| s.forget(HOST)).unwrap(), 3);
+}
+
+#[test]
+fn el_mismo_rfc_es_el_mismo_cliente() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::create(&d.path().join("i"), None).unwrap();
+    let o = s.org();
+    let acme = |name: &str, key: &str| Label {
+        kind: LabelKind::Cliente,
+        name: name.into(),
+        keys: vec![key.into()],
+        ..Label::default()
+    };
+    let id = o.change(|s| s.put_label(acme("Los de Acme", "ACM010101AB1"))).unwrap();
+    for _ in 0..2 {
+        o.change(|s| s.sync(HOST, two(), &LabelKind::ALL)).unwrap();
+        let now = o.now();
+        assert_eq!(now.of_kind(LabelKind::Cliente).len(), 1);
+        assert_eq!(
+            (now.labels[&id].name.as_str(), &now.labels[&id].aliases[..]),
+            ("Los de Acme", &["Acme SA".into()][..])
+        );
+    }
+    // Desconectar no se lleva lo que ya era suyo; si dos lo dicen, no se adivina.
+    o.change(|s| s.forget(HOST)).unwrap();
+    assert!(o.now().labels.contains_key(&id));
+    o.change(|s| {
+        s.remove_label(id);
+        s.forget(HOST);
+        s.put_label(acme("Uno", "ACM010101AB1"));
+        s.put_label(acme("Dos", "ACM010101AB1"));
+        s.sync(HOST, two(), &LabelKind::ALL);
+    })
+    .unwrap();
+    assert_eq!(o.now().of_kind(LabelKind::Cliente).len(), 3);
+}

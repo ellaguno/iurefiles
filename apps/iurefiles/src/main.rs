@@ -55,7 +55,8 @@ impl Host for Computer {
         let read = ReadOptions::new(WorkerCommand { program: program.clone(), args: vec!["lector".into()] });
         let media = Launch { program, args: vec!["reproductor".into()] };
         let desk = iurefiles_ui::desk(self.dir.clone(), Some(key));
-        let sisters = Sisters { transcribe: iurefiles_ui::transcribe(), desk };
+        let suite = Some(key::sessions(self.test_key.is_some()));
+        let sisters = Sisters { transcribe: iurefiles_ui::transcribe(), desk, suite };
         Core::start(store, &self.dir, read, media, Trash::system(), sisters, wake).map_err(other)
     }
 

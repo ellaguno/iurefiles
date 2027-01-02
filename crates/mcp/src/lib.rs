@@ -7,7 +7,7 @@
 //!   la ventana cerrada, el índice se abre solo mientras dura cada una.
 //!
 //! El protocolo (JSON-RPC por la entrada y la salida estándar) es propio y no el de
-//! `iurefficient-connect`, que traería un cliente HTTP a un programa que no se conecta a internet.
+//! `iurefficient-connect`, que traería un cliente HTTP al proceso que contesta a un asistente.
 
 pub mod bridge;
 mod serve;

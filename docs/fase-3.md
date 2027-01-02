@@ -7,7 +7,8 @@ En construcción. Lo que pide el [plan](plan.md) y cómo va.
 | Reuniones de IureTranscribe (§7.2) | Lista, probada con datos de ejemplo |
 | Anexos del correo de IureDesk (§7.3) | Lista, probada con correo de ejemplo; pide una versión de IureDesk con las operaciones nuevas |
 | Sugerencias con motivo (§6.1) | Lista con los clientes, proyectos y contactos creados aquí; probada con archivos de ejemplo |
-| Catálogo de Iurefficient y reglas por carpeta (§6.1) | Falta |
+| Catálogo de Iurefficient (§6.1) | Lista con clientes, contactos y proyectos; probada con una instancia de mentira |
+| Reglas por carpeta (§6.1) | Falta |
 | Subir copia, panel en IureDesk y filtros de entidades por MCP | Falta |
 
 ## Reuniones
@@ -57,6 +58,25 @@ En construcción. Lo que pide el [plan](plan.md) y cómo va.
 
 **Falta:** medir el 90 % de aciertos que pide el plan con archivos reales, y usar a los participantes de una reunión y al
 remitente de un correo como motivo.
+
+## Catálogo de Iurefficient
+
+- Vive en `crates/catalog`, **lo único que se conecta a internet**, y solo desde la ventana: ni los procesos que leen
+  archivos ni el que contesta a los asistentes lo usan. Hace lecturas de tres listas; fuera de eso, entrar y renovar la
+  sesión. Una prueba comprueba que no pide nada más.
+- Apagado hasta que se enciende una cuenta en Ajustes. Las cuentas salen del registro de la suite y la sesión, de su
+  entrada en el llavero; renovada, se deja ahí para las demás apps. También se puede entrar desde aquí, con código de
+  dos pasos. La contraseña no se guarda.
+- Se actualiza cada hora; sin red, cada cinco minutos.
+- Una etiqueta del catálogo recuerda cómo llegó. Al actualizar se comparan las tres versiones (la anterior, la nueva y
+  la del usuario) y manda lo que el usuario cambió. Una creada aquí con el mismo nombre se toma como la misma.
+- Lo que deja de venir se quita solo si no tiene archivos ni cambios. Con la sesión vencida, sin red, sin permiso para
+  una lista o con una respuesta dañada no se quita nada.
+- De «Acme, S.A. de C.V.» también se busca «Acme». Los RFC genéricos no cuentan. Dos proyectos con el mismo título se
+  distinguen por su número.
+- Dos cuentas de la misma instancia no se encienden a la vez: verían cosas distintas.
+
+**Falta:** una instancia real, y traer tickets, leads y oportunidades, que pide §6.1.
 
 ## Lo que falta probar de las reuniones
 

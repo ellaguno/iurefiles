@@ -198,8 +198,10 @@ impl Look<'_> {
                 dirs.reverse();
                 let exact = dirs.iter().position(|d| fold(d) == plain);
                 let inside = || dirs.iter().position(|d| format!(" {} ", fold(d)).contains(&format!(" {plain} ")));
+                // «Contratos» puede ser un asunto, y también una carpeta cualquiera.
+                let plain_word = l.kind == LabelKind::Proyecto && words < 2;
                 let (at, trust) = match exact {
-                    Some(i) => (Some(i), Trust::High),
+                    Some(i) => (Some(i), if plain_word { Trust::Medium } else { Trust::High }),
                     None if letters > 3 => (inside(), Trust::Medium),
                     None => (None, Trust::Low),
                 };

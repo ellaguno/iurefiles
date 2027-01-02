@@ -8,6 +8,12 @@ Cada versión, de la más nueva a la más vieja. Cada sección es el texto de su
   en el texto, está en una carpeta con su nombre, los demás de su carpeta ya lo son. Se aceptan de una en una o en
   bloque, se deshacen, y lo que digas que no es no se vuelve a sugerir. Todo se calcula en tu equipo.
 - Un cliente, proyecto o contacto puede llevar **los datos con que se reconoce**: RFC, correo, número de expediente.
+- **Tu catálogo de Iurefficient.** Trae tus clientes, contactos y proyectos, con su RFC, correo y número, para que las
+  sugerencias funcionen sin capturar nada. Está **apagado por omisión**, se enciende en Ajustes y usa la sesión de tus
+  otras apps de la suite, o la inicia ahí mismo. De tus archivos no se envía nada.
+- Lo que cambies aquí de un cliente se respeta al actualizar, y lo que borres no vuelve. Los que todavía no tienen
+  archivos no llenan la barra lateral: están en **Ver todos**.
+- En una ventana angosta, la vista previa ya no aplasta la lista: aparece cuando cabe.
 - El mapa de tamaños está en la barra lateral, en **Organizar › Qué ocupa espacio**. Antes solo era un icono de arriba.
 
 ## 0.6.0

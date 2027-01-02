@@ -263,10 +263,14 @@ impl Main {
             (
                 pick("Whose are your files?", "¿De quién son tus archivos?"),
                 pick(
-                    "Create a client, project or contact with its tax ID, email or case number, and IureFiles will find its files. Everything happens on your computer.",
-                    "Crea un cliente, proyecto o contacto con su RFC, correo o número de expediente, e IureFiles encuentra sus archivos. Todo pasa en tu equipo.",
+                    "Bring your clients and projects from Iurefficient, or create them here with their tax ID, email or case number, and IureFiles will find their files. The comparison happens on your computer.",
+                    "Trae tus clientes y proyectos de Iurefficient, o créalos aquí con su RFC, correo o número de expediente, e IureFiles encuentra sus archivos. La comparación se hace en tu equipo.",
                 ),
-                Some(pick("Create…", "Crear…")),
+                Some(if self.has_catalog() {
+                    pick("Bring them…", "Traerlos…")
+                } else {
+                    pick("Create…", "Crear…")
+                }),
             )
         } else if all > 0 {
             (
@@ -289,7 +293,9 @@ impl Main {
             e = e.action(a);
         }
         if e.show(ui) {
-            if none {
+            if none && self.has_catalog() {
+                self.show_accounts(ui.ctx());
+            } else if none {
                 self.ask_new_client();
             } else {
                 (self.hints.all, self.hints.changed) = (true, true);

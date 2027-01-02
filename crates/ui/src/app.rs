@@ -16,6 +16,7 @@ use iurefficient_ui::{
     Banner, Density, EmptyState, Icon, Lang, SearchField, Severity, ThemeMode, Toasts, icons, lang, pick,
     primary_button, system, theme,
 };
+use iurefiles_catalog::{Catalog, Suite};
 use iurefiles_engine::mail::{self as post, Mail, Shelf as MailShelf};
 use iurefiles_engine::meetings::{Homes, Meeting, Meetings};
 use iurefiles_engine::organize::Order;
@@ -76,6 +77,8 @@ pub struct Core {
     pub ops: Ops,
     pub org: Organizer,
     pub suggester: Suggester,
+    /// Lo único que se conecta a internet, si el usuario lo enciende.
+    pub catalog: Option<Catalog>,
     /// Contesta a los asistentes mientras tengan permiso.
     pub meetings: Meetings,
     bridge: Option<Bridge>,
@@ -88,6 +91,7 @@ pub struct Core {
 pub struct Sisters {
     pub transcribe: Option<Homes>,
     pub desk: Option<post::Home>,
+    pub suite: Option<Arc<dyn Suite>>,
 }
 
 impl Core {
@@ -108,6 +112,7 @@ impl Core {
         let mut me = Self {
             org: Organizer::start(Arc::clone(&store), Arc::clone(&wake))?,
             suggester: Suggester::start(Arc::clone(&store), Arc::clone(&wake))?,
+            catalog: sisters.suite.map(|s| Catalog::start(&store, s, Arc::clone(&wake))).transpose()?,
             meetings: Meetings::start(sisters.transcribe, Arc::clone(&store), Arc::clone(&wake))?,
             mail: Mail::start(sisters.desk, Arc::clone(&store), read.clone(), Arc::clone(&wake))?,
             shelf: None,
@@ -581,6 +586,8 @@ pub(crate) struct Main {
     picking: Option<(Picking, Receiver<Option<PathBuf>>)>,
     pub confirm: Option<Confirm>,
     settings: SettingsPage,
+    /// Los ajustes se abren en las cuentas.
+    pub to_accounts: bool,
     pub wipe: bool,
     pub focus_search: bool,
     /// Comando para el próximo cuadro.
@@ -671,6 +678,7 @@ impl Main {
             toasts: Toasts::default(),
             picking: None,
             confirm: None,
+            to_accounts: false,
             wipe: false,
             focus_search: true,
             pending: None,
@@ -727,8 +735,10 @@ impl Main {
                 let (side, detail, list) = (p.sidebar_color, p.preview_color, p.list_color);
                 let empty = status.sources.is_empty() && self.under.is_none();
                 pane::left(ui, "filtros", (210.0, 150.0..=360.0), side, |ui| self.sidebar(ui, &status));
-                if self.prefs.preview && !empty {
-                    pane::right(ui, "vista", (360.0, 240.0..=1100.0), detail, |ui| self.preview_ui(ui));
+                // Primero la lista: en una ventana angosta, la vista previa espera a que quepa.
+                let room = ui.available_width() - 300.0;
+                if self.prefs.preview && !empty && room >= 240.0 {
+                    pane::right(ui, "vista", (360.0, 240.0..=room.min(1100.0)), detail, |ui| self.preview_ui(ui));
                 }
                 pane::center(ui, PaneKind::Content, list, |ui| {
                     if empty {
@@ -1334,6 +1344,7 @@ impl Main {
             (Cmd::SaveSearch, _) => self.ask_save_search(),
             (Cmd::Repeated, _) => self.find_repeated(ctx),
             (Cmd::Hints, _) => self.show_hints(),
+            (Cmd::Accounts, _) => self.show_accounts(ctx),
             (Cmd::Meetings, _) => self.show_meetings(),
             (Cmd::Mail, _) => self.show_mail(),
             (Cmd::SeeMail | Cmd::SaveTo, _) => {}
@@ -1410,7 +1421,12 @@ impl Main {
                 self.focus_search = true;
             }
             (Cmd::Settings, _) => {
-                self.page = if self.page == Page::Settings { Page::Search } else { Page::Settings };
+                if let Some(c) = &self.core.catalog {
+                    // Quizá otra app inició sesión mientras tanto.
+                    c.send(iurefiles_catalog::Order::Look);
+                }
+                self.page =
+                    if self.page == Page::Settings && !self.to_accounts { Page::Search } else { Page::Settings };
             }
         }
     }
